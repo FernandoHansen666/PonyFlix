@@ -10,8 +10,8 @@ android {
         applicationId "br.com.scary.ponyflix"
         minSdk 21
         targetSdk 34
-        versionCode 9
-        versionName "1.8"
+        versionCode 10
+        versionName "1.9"
     }
 
     // No GitHub Actions a chave do app vem do secret (PONYFLIX_KEYSTORE aponta

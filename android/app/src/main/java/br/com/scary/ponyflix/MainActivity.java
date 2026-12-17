@@ -345,7 +345,9 @@ public class MainActivity extends Activity {
         return true;
     }
 
-    private void showCursor() {
+    private void showCursor() { showCursor(true); }
+
+    private void showCursor(boolean hint) {
         if (overlayFocused() || overlayShown) hideOverlay();
         // Volta onde estava; só na primeira vez aparece no meio da tela.
         View root = getWindow().getDecorView();
@@ -358,7 +360,7 @@ public class MainActivity extends Activity {
         cursor.setTranslationY(Math.min(cursor.getTranslationY(), root.getHeight() - dp(4)));
         cursor.setVisibility(View.VISIBLE);
         cursor.bringToFront();
-        showOsd("Cursor: setas movem • OK clica • VOLTAR esconde");
+        if (hint) showOsd("Cursor: setas movem • OK clica • VOLTAR esconde");
     }
 
     private void hideCursor() {
@@ -416,6 +418,26 @@ public class MainActivity extends Activity {
         target.dispatchTouchEvent(up);
         down.recycle();
         up.recycle();
+    }
+
+    // Rodinha do mouse em (x, y): rola o que estiver embaixo (página ou player).
+    private void wheel(float x, float y, float dy) {
+        View target = customView != null ? customView : web;
+        int[] loc = new int[2];
+        target.getLocationOnScreen(loc);
+        MotionEvent.PointerProperties pp = new MotionEvent.PointerProperties();
+        pp.id = 0;
+        pp.toolType = MotionEvent.TOOL_TYPE_MOUSE;
+        MotionEvent.PointerCoords pc = new MotionEvent.PointerCoords();
+        pc.x = x - loc[0];
+        pc.y = y - loc[1];
+        pc.setAxisValue(MotionEvent.AXIS_VSCROLL, -dy / 30f);
+        long t = SystemClock.uptimeMillis();
+        MotionEvent ev = MotionEvent.obtain(t, t, MotionEvent.ACTION_SCROLL, 1,
+                new MotionEvent.PointerProperties[]{pp}, new MotionEvent.PointerCoords[]{pc},
+                0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0);
+        target.dispatchGenericMotionEvent(ev);
+        ev.recycle();
     }
 
     // Seta de mouse: ponta em (0, 0) da view.
@@ -633,6 +655,30 @@ public class MainActivity extends Activity {
     // ── Connect: outro app PonyFlix da mesma rede manda comandos pra este ──
     private void onRemoteCommand(JSONObject cmd) {
         String t = cmd.optString("t");
+        // Trackpad do celular: move o cursor, clica, rola; "mouseoff" esconde.
+        switch (t) {
+            case "mouse": {
+                if (cursor.getVisibility() != View.VISIBLE) showCursor(false);
+                View root = getWindow().getDecorView();
+                float k = getResources().getDisplayMetrics().density * 1.6f;
+                float x = cursor.getTranslationX() + (float) cmd.optDouble("dx", 0) * k;
+                float y = cursor.getTranslationY() + (float) cmd.optDouble("dy", 0) * k;
+                cursor.setTranslationX(Math.max(0, Math.min(x, root.getWidth() - dp(4))));
+                cursor.setTranslationY(Math.max(0, Math.min(y, root.getHeight() - dp(4))));
+                return;
+            }
+            case "click":
+                if (cursor.getVisibility() != View.VISIBLE) showCursor(false);
+                else tap(cursor.getTranslationX(), cursor.getTranslationY());
+                return;
+            case "scroll":
+                if (cursor.getVisibility() != View.VISIBLE) showCursor(false);
+                wheel(cursor.getTranslationX(), cursor.getTranslationY(), (float) cmd.optDouble("dy", 0));
+                return;
+            case "mouseoff":
+                hideCursor();
+                return;
+        }
         hideCursor();
         if ("open".equals(t)) {
             // Abre a página do PonyFlix com ?pony=<comando>; o app web abre o episódio.

@@ -2,6 +2,7 @@
 // Um .exe só: as DLLs do WebView2 e o external.js do app Android vão embutidos.
 // Compilar: windows/build.ps1 (usa o csc que já vem no Windows).
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
@@ -267,6 +268,20 @@ namespace PonyFlix
         {
             object v;
             string t = cmd.TryGetValue("t", out v) ? v as string : null;
+            // Trackpad do celular: mexe o mouse de verdade do PC.
+            if (t == "mouse")
+            {
+                mx += Num(cmd, "dx") * 1.6;
+                my += Num(cmd, "dy") * 1.6;
+                int ix = (int)mx, iy = (int)my;
+                mx -= ix; my -= iy;
+                Point p = Cursor.Position;
+                Cursor.Position = new Point(p.X + ix, p.Y + iy);
+                return;
+            }
+            if (t == "click") { mouse_event(0x0002 | 0x0004, 0, 0, 0, UIntPtr.Zero); return; }
+            if (t == "scroll") { mouse_event(0x0800, 0, 0, (uint)(int)(-Num(cmd, "dy") * 4), UIntPtr.Zero); return; }
+            if (t == "mouseoff") return;
             if (t == "open")
             {
                 string page = cmd.TryGetValue("page", out v) ? v as string : null;
@@ -289,6 +304,17 @@ namespace PonyFlix
                 Js("window.__ponyRemote && window.__ponyRemote(" + Json(t) + ")");
             }
         }
+
+        double mx, my;   // sobra fracionária do movimento
+
+        static double Num(Dictionary<string, object> cmd, string key)
+        {
+            object v;
+            try { return cmd.TryGetValue(key, out v) && v != null ? Convert.ToDouble(v) : 0; } catch { return 0; }
+        }
+
+        [DllImport("user32.dll")]
+        static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
 
         // Tela cheia: vídeo pedindo (requestFullscreen) ou F11.
         void SetFullscreen(bool on)
@@ -349,6 +375,7 @@ namespace PonyFlix
         System.Threading.Timer scanTimer;
         volatile string targetName = "";
         volatile IPEndPoint target;
+        readonly BlockingCollection<string> outbox = new BlockingCollection<string>();
 
         public string Target { get { return targetName; } }
 
@@ -363,6 +390,9 @@ namespace PonyFlix
             myName = Environment.GetEnvironmentVariable("PONYFLIX_NAME");
             if (string.IsNullOrEmpty(myName)) myName = "PC " + Environment.MachineName;
             try { Mdns.Register(myName, port); } catch { }
+            Thread w = new Thread(() => { foreach (string j in outbox.GetConsumingEnumerable()) SendNow(j); });
+            w.IsBackground = true;
+            w.Start();
         }
 
         public void Stop()
@@ -436,11 +466,13 @@ namespace PonyFlix
 
         public void Disconnect() { targetName = ""; target = null; }
 
-        public void Send(string json)
+        // Um envio por vez, em ordem (mover → clicar).
+        public void Send(string json) { outbox.Add(json); }
+
+        void SendNow(string json)
         {
             IPEndPoint ep = target;
             string name = targetName;
-            ThreadPool.QueueUserWorkItem(_ =>
             {
                 bool ok = false;
                 if (ep != null)
@@ -464,7 +496,7 @@ namespace PonyFlix
                     catch { }
                 }
                 if (OnSent != null) OnSent(ok, name);
-            });
+            }
         }
     }
 

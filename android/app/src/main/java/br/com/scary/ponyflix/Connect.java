@@ -22,6 +22,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * "Connect": um app PonyFlix controla outro na mesma rede Wi-Fi, sem servidor
@@ -53,6 +55,7 @@ class Connect {
     private WifiManager.MulticastLock lock;
     private volatile String myName = "";
     private final Runnable scanTimeout = this::stopScan;
+    private final ExecutorService sender = Executors.newSingleThreadExecutor();   // um envio por vez, em ordem
 
     // Aparelho escolhido pra controlar.
     private volatile String targetName = "";
@@ -228,7 +231,7 @@ class Connect {
         String host = targetHost, name = targetName;
         int port = targetPort;
         if (host == null) { listener.onSendResult(false, name); return; }
-        new Thread(() -> {
+        sender.execute(() -> {
             boolean ok = false;
             try (Socket s = new Socket()) {
                 s.connect(new InetSocketAddress(host, port), 3000);
@@ -241,6 +244,6 @@ class Connect {
             } catch (Exception ignored) { }
             boolean r = ok;
             ui.post(() -> listener.onSendResult(r, name));
-        }, "pony-send").start();
+        });
     }
 }

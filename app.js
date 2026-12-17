@@ -879,11 +879,66 @@ function setupConnect() {
   bar.innerHTML = `<span class="connect-name"></span>
       <button class="nav-btn" data-t="prev">&#9198;</button>
       <button class="nav-btn" data-t="toggle">&#9199;</button>
-      <button class="nav-btn" data-t="next">&#9197;</button>`;
-  bar.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => connectSend({ t: b.dataset.t })));
+      <button class="nav-btn" data-t="next">&#9197;</button>
+      <button class="nav-btn" id="padBtn" title="Trackpad">&#128433;&#65039;</button>`;
+  bar.querySelectorAll("button[data-t]").forEach((b) => b.addEventListener("click", () => connectSend({ t: b.dataset.t })));
   document.body.appendChild(bar);
+  setupTrackpad();
   connectRefresh();
 }
+// Trackpad: arrastar move o cursor no outro aparelho, tocar clica, 2 dedos rolam.
+// Os movimentos são somados e enviados no máximo a cada 40 ms.
+function setupTrackpad() {
+  const pad = el("div", "connect-pad hidden");
+  pad.id = "connectPad";
+  pad.innerHTML = `<span>Arraste para mover · toque para clicar · 2 dedos rolam</span>`;
+  document.body.appendChild(pad);
+  const btn = $("#padBtn");
+  btn.addEventListener("click", () => {
+    const open = pad.classList.toggle("hidden") === false;
+    btn.classList.toggle("active", open);
+    if (!open) connectSend({ t: "mouseoff" });
+  });
+
+  const pts = new Map();          // dedos na tela: id → {x, y}
+  let acc = { dx: 0, dy: 0, sy: 0 }, timer = null;
+  let start = null, moved = 0, multi = false;
+  const flush = () => {
+    timer = null;
+    if (acc.dx || acc.dy) connectSend({ t: "mouse", dx: Math.round(acc.dx), dy: Math.round(acc.dy) });
+    if (acc.sy) connectSend({ t: "scroll", dy: Math.round(acc.sy) });
+    acc = { dx: 0, dy: 0, sy: 0 };
+  };
+  const queue = () => { if (!timer) timer = setTimeout(flush, 40); };
+
+  pad.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    pad.setPointerCapture(e.pointerId);
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 1) { start = Date.now(); moved = 0; multi = false; }
+    else multi = true;
+  });
+  pad.addEventListener("pointermove", (e) => {
+    const p = pts.get(e.pointerId);
+    if (!p) return;
+    const dx = e.clientX - p.x, dy = e.clientY - p.y;
+    p.x = e.clientX; p.y = e.clientY;
+    moved += Math.abs(dx) + Math.abs(dy);
+    if (pts.size >= 2) acc.sy += dy / pts.size;     // dois dedos: rola
+    else if (!multi) { acc.dx += dx; acc.dy += dy; }
+    queue();
+  });
+  const up = (e) => {
+    if (!pts.delete(e.pointerId)) return;
+    if (pts.size === 0) {
+      flush();
+      if (!multi && moved < 10 && Date.now() - start < 300) connectSend({ t: "click" });   // toque = clique
+    }
+  };
+  pad.addEventListener("pointerup", up);
+  pad.addEventListener("pointercancel", up);
+}
+
 function connectRefresh() {
   const name = connectTarget();
   const b = $("#connectBtn");
@@ -891,6 +946,7 @@ function connectRefresh() {
   const bar = $("#connectBar");
   if (bar) {
     bar.classList.toggle("hidden", !name);
+    if (!name) { $("#connectPad")?.classList.add("hidden"); $("#padBtn")?.classList.remove("active"); }
     bar.querySelector(".connect-name").textContent = "📺 " + name;
   }
 }

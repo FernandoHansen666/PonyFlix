@@ -150,6 +150,17 @@ body {
   border: 1px solid var(--accent); box-shadow: 0 4px 16px rgba(0,0,0,.5);
 }
 .connect-bar .nav-btn { padding: 6px 12px; }
+.connect-bar .nav-btn.active { background: var(--accent); }
+.connect-pad {
+  position: fixed; right: 10px; bottom: 96px; z-index: 40;
+  width: min(92vw, 420px); aspect-ratio: 4 / 3; max-height: 60vh;
+  display: flex; align-items: flex-end; justify-content: center; padding: 10px;
+  border-radius: var(--radius); border: 2px solid var(--accent);
+  background: linear-gradient(160deg, var(--card), var(--panel));
+  box-shadow: 0 6px 24px rgba(0,0,0,.6);
+  color: var(--sub); font-size: 12px; text-align: center;
+  touch-action: none; user-select: none; -webkit-user-select: none;
+}
 .toast {
   position: fixed; left: 50%; bottom: 90px; z-index: 60;
   transform: translateX(-50%) translateY(20px); opacity: 0; pointer-events: none;
