@@ -1,8 +1,9 @@
-/* Service worker mínimo — deixa o site instalável (PWA) e cacheia a shell.
+/* Service worker mínimo — deixa o site instalável (PWA) e funciona offline.
  * Só intercepta requisições do próprio site; vídeo/API (cross-origin)
- * passam direto pela rede. Catálogo/episódios em data/ usam rede primeiro.
+ * passam direto pela rede. Tudo usa REDE PRIMEIRO (cada publicação chega na
+ * hora, inclusive no app Android); o cache só serve quando não há internet.
  */
-const CACHE = "ponyflix-v10";
+const CACHE = "ponyflix-v11";
 const SHELL = [
   "./", "./index.html", "./style.css", "./app.js", "./episodios.js",
   "./animes.html", "./series.html", "./data/cat/index.js", "./data/cat/featured.js",
@@ -27,24 +28,13 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== location.origin) return; // deixa passar
-  // Catálogo e episódios: rede primeiro para refletir atualizações; cache offline.
-  if (url.pathname.includes("/data/")) {
-    e.respondWith(
-      fetch(e.request).then((res) => {
-        const copy = res.clone();
-        caches.open(CACHE).then((c) => c.put(e.request, copy));
-        return res;
-      }).catch(() => caches.match(e.request))
-    );
-    return;
-  }
   e.respondWith(
-    caches.match(e.request).then((hit) =>
-      hit || fetch(e.request).then((res) => {
+    fetch(e.request).then((res) => {
+      if (res.ok) {
         const copy = res.clone();
         caches.open(CACHE).then((c) => c.put(e.request, copy));
-        return res;
-      })
-    )
+      }
+      return res;
+    }).catch(() => caches.match(e.request))
   );
 });
