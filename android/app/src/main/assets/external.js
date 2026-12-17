@@ -1,5 +1,6 @@
 // Injetado pelo app Android nas páginas de episódio do site externo (player video-react).
-// Expõe window.__pony para o app controlar o vídeo pelo controle remoto.
+// Expõe window.__pony para o app controlar o vídeo pelo controle remoto; a
+// qualidade começa na maior (trocar: cursor do app, no seletor do player).
 (function () {
   if (window.__pony) return;
 
@@ -66,15 +67,7 @@
       var sel = select();
       return { cur: v.currentTime || 0, dur: isFinite(v.duration) ? v.duration : 0,
                paused: v.paused, quality: sel && sel.selectedOptions[0] ? sel.selectedOptions[0].text : "" };
-    },
-    qualities: function () {
-      var sel = select();
-      if (!sel) return [];
-      return Array.prototype.map.call(sel.options, function (o) {
-        return { label: o.text, value: o.value, selected: o.value === sel.value };
-      });
-    },
-    setQuality: function (value) { setQuality(value); return true; }
+    }
   };
 
   // Ao aparecer o player: maior qualidade e avisa o app que há vídeo controlável.

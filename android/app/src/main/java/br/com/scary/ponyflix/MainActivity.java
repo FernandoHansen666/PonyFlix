@@ -2,18 +2,24 @@ package br.com.scary.ponyflix;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.Gravity;
+import android.view.InputDevice;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -27,7 +33,6 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
@@ -44,6 +49,7 @@ public class MainActivity extends Activity {
     private Button backBtn;                  // "Voltar" flutuante sobre o site externo
     private Button nextBtn;                  // "Próximo" flutuante sobre o site externo
     private TextView osd;                    // aviso na tela: tempo, play/pause, dicas
+    private CursorView cursor;               // cursor de mouse (controle remoto, site externo)
     private final Handler ui = new Handler(Looper.getMainLooper());
     private volatile boolean hasNext;        // o app web avisa se há próximo episódio
     private volatile boolean player;         // a página do episódio tem <video> controlável
@@ -85,6 +91,7 @@ public class MainActivity extends Activity {
             @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) {
                 updateBackBtn();
                 runPendingNext();
+                if (!isExternal()) hideCursor();
             }
             @Override public void onPageFinished(WebView v, String url) {
                 runPendingNext();
@@ -130,6 +137,11 @@ public class MainActivity extends Activity {
         setContentView(root);
         immersive();
 
+        // Cursor por cima de tudo (inclusive do vídeo em tela cheia, que fica no decor).
+        cursor = new CursorView(this);
+        cursor.setVisibility(View.GONE);
+        ((FrameLayout) getWindow().getDecorView()).addView(cursor, new FrameLayout.LayoutParams(dp(24), dp(34)));
+
         if (savedInstanceState != null) web.restoreState(savedInstanceState);
         else web.loadUrl(SITE);
     }
@@ -172,7 +184,8 @@ public class MainActivity extends Activity {
     // A navegação da página do site é confusa no direcional, então o app
     // assume as teclas e controla o vídeo direto (window.__pony):
     //   OK = play/pause · ◀▶ = -/+10 s (segurando, 30 s) · ▲ = botões
-    //   ▼ = tempo · Opções = qualidade · VOLTAR = botões, de novo = lista
+    //   ▼ = tempo · VOLTAR = botões, de novo = lista
+    //   Opções (ou qualquer tecla sem função) = liga/desliga o cursor de mouse
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         int k = e.getKeyCode();
@@ -180,6 +193,12 @@ public class MainActivity extends Activity {
         if (!remote || !isExternal()) return super.dispatchKeyEvent(e);
 
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+
+        if (cursor.getVisibility() == View.VISIBLE) return cursorKey(e);
+        if (isCursorKey(e)) {
+            if (down && e.getRepeatCount() == 0) showCursor();
+            return true;
+        }
 
         if (k == KeyEvent.KEYCODE_BACK) {
             if (down && e.getRepeatCount() == 0) {
@@ -244,10 +263,6 @@ public class MainActivity extends Activity {
             case KeyEvent.KEYCODE_DPAD_DOWN:
                 if (down) js("window.__pony.info()", v -> showInfo(v, null));
                 return true;
-            case KeyEvent.KEYCODE_MENU:
-            case KeyEvent.KEYCODE_SETTINGS:
-                if (down && e.getRepeatCount() == 0) qualityDialog();
-                return true;
         }
         return super.dispatchKeyEvent(e);
     }
@@ -263,33 +278,126 @@ public class MainActivity extends Activity {
         js("window.__pony.seek(" + seconds + ")", v -> showInfo(v, label));
     }
 
-    // Lista de qualidades do player (o <select> do site) numa janela navegável.
-    private void qualityDialog() {
-        js("window.__pony.qualities()", v -> {
-            try {
-                JSONArray arr = new JSONArray(v);
-                if (arr.length() == 0) { showOsd("Sem opções de qualidade"); return; }
-                String[] labels = new String[arr.length()];
-                String[] values = new String[arr.length()];
-                int checked = 0;
-                for (int i = 0; i < arr.length(); i++) {
-                    JSONObject o = arr.getJSONObject(i);
-                    labels[i] = o.optString("label");
-                    values[i] = o.optString("value");
-                    if (o.optBoolean("selected")) checked = i;
-                }
-                new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                        .setTitle("Qualidade")
-                        .setSingleChoiceItems(labels, checked, (d, which) -> {
-                            js("window.__pony.setQuality(" + JSONObject.quote(values[which]) + ")", null);
-                            showOsd("Qualidade: " + labels[which]);
-                            d.dismiss();
-                        })
-                        .show();
-            } catch (Exception ex) {
-                showOsd("Sem opções de qualidade");
-            }
-        });
+    // ── Cursor de mouse ─────────────────────────────────────────────────────
+    // Liga com Opções ou com qualquer tecla que o app não usa (o botão extra do
+    // controle vira um código desconhecido). Setas movem, OK toca na tela de
+    // verdade (funciona dentro do player do site), VOLTAR ou a mesma tecla escondem.
+    private boolean isCursorKey(KeyEvent e) {
+        int k = e.getKeyCode();
+        if (k == KeyEvent.KEYCODE_MENU || k == KeyEvent.KEYCODE_SETTINGS) return true;
+        if (e.isSystem() || isDpad(k)) return false;
+        switch (k) {
+            case KeyEvent.KEYCODE_ENTER: case KeyEvent.KEYCODE_NUMPAD_ENTER:
+            case KeyEvent.KEYCODE_SPACE: case KeyEvent.KEYCODE_ESCAPE:
+            case KeyEvent.KEYCODE_CHANNEL_UP: case KeyEvent.KEYCODE_CHANNEL_DOWN:
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE: case KeyEvent.KEYCODE_MEDIA_PLAY:
+            case KeyEvent.KEYCODE_MEDIA_PAUSE: case KeyEvent.KEYCODE_MEDIA_NEXT:
+            case KeyEvent.KEYCODE_MEDIA_REWIND: case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+            case KeyEvent.KEYCODE_UNKNOWN:
+                return false;
+        }
+        return true;
+    }
+
+    private void showCursor() {
+        if (overlayFocused() || overlayShown) hideOverlay();
+        View root = getWindow().getDecorView();
+        cursor.setTranslationX(root.getWidth() / 2f);
+        cursor.setTranslationY(root.getHeight() / 2f);
+        cursor.setVisibility(View.VISIBLE);
+        cursor.bringToFront();
+        showOsd("Cursor: setas movem • OK clica • VOLTAR esconde");
+    }
+
+    private void hideCursor() {
+        if (cursor != null && cursor.getVisibility() == View.VISIBLE) {
+            cursor.setVisibility(View.GONE);
+            web.requestFocus();
+        }
+    }
+
+    private boolean cursorKey(KeyEvent e) {
+        int k = e.getKeyCode();
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        if (k == KeyEvent.KEYCODE_BACK || isCursorKey(e)) {
+            if (down && e.getRepeatCount() == 0) hideCursor();
+            return true;
+        }
+        int dx = 0, dy = 0;
+        switch (k) {
+            case KeyEvent.KEYCODE_DPAD_LEFT:  dx = -1; break;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: dx = 1;  break;
+            case KeyEvent.KEYCODE_DPAD_UP:    dy = -1; break;
+            case KeyEvent.KEYCODE_DPAD_DOWN:  dy = 1;  break;
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER:
+            case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                if (down && e.getRepeatCount() == 0) tap(cursor.getTranslationX(), cursor.getTranslationY());
+                return true;
+            default:
+                return super.dispatchKeyEvent(e);
+        }
+        if (!down) return true;
+        View root = getWindow().getDecorView();
+        int step = dp(10 + Math.min(e.getRepeatCount(), 15) * 3);   // segurando, acelera
+        float x = cursor.getTranslationX() + dx * step;
+        float y = cursor.getTranslationY() + dy * step;
+        // Na borda de cima/baixo, rola a página.
+        if (customView == null && (y < 0 || y > root.getHeight() - dp(4))) web.scrollBy(0, dy * dp(80));
+        cursor.setTranslationX(Math.max(0, Math.min(x, root.getWidth() - dp(4))));
+        cursor.setTranslationY(Math.max(0, Math.min(y, root.getHeight() - dp(4))));
+        return true;
+    }
+
+    // Toque de verdade na posição da tela (x, y), na WebView ou no vídeo em tela cheia.
+    private void tap(float x, float y) {
+        View target = customView != null ? customView : web;
+        int[] loc = new int[2];
+        target.getLocationOnScreen(loc);
+        float lx = x - loc[0], ly = y - loc[1];
+        long t = SystemClock.uptimeMillis();
+        MotionEvent down = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, lx, ly, 0);
+        MotionEvent up = MotionEvent.obtain(t, t + 60, MotionEvent.ACTION_UP, lx, ly, 0);
+        down.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        up.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        target.dispatchTouchEvent(down);
+        target.dispatchTouchEvent(up);
+        down.recycle();
+        up.recycle();
+    }
+
+    // Seta de mouse: ponta em (0, 0) da view.
+    private static class CursorView extends View {
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+
+        CursorView(Context c) {
+            super(c);
+            fill.setColor(Color.WHITE);
+            stroke.setColor(Color.BLACK);
+            stroke.setStyle(Paint.Style.STROKE);
+            stroke.setStrokeWidth(2 * c.getResources().getDisplayMetrics().density);
+            stroke.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+            float s = w / 24f;   // desenho em 24 x 34
+            path.reset();
+            path.moveTo(2 * s, 2 * s);
+            path.lineTo(2 * s, 28 * s);
+            path.lineTo(9 * s, 22 * s);
+            path.lineTo(14 * s, 32 * s);
+            path.lineTo(18 * s, 30 * s);
+            path.lineTo(13 * s, 20 * s);
+            path.lineTo(22 * s, 20 * s);
+            path.close();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            canvas.drawPath(path, fill);
+            canvas.drawPath(path, stroke);
+        }
     }
 
     // {cur, dur, paused, quality} → "▶ 12:34 / 45:00 · 1080p"
@@ -369,7 +477,7 @@ public class MainActivity extends Activity {
         if (!remote || !isExternal()) return;
         js("window.__pony.fill(true)", null);
         hideOverlay();
-        showOsd("OK: pausar   ◀▶: 10s   ▲: menu   Opções: qualidade");
+        showOsd("OK: pausar   ◀▶: 10s   ▲: menu   Opções: cursor");
     }
 
     private String readAsset(String name) {
@@ -390,6 +498,7 @@ public class MainActivity extends Activity {
 
     // Volta pra última página do PonyFlix no histórico (a lista de episódios).
     private void backToApp() {
+        hideCursor();
         hideOverlay();
         osd.setVisibility(View.GONE);
         WebBackForwardList h = web.copyBackForwardList();
@@ -449,6 +558,17 @@ public class MainActivity extends Activity {
     // Chamado pela página (window.PonyApp). Roda fora da thread de UI.
     private class Bridge {
         @JavascriptInterface public void setHasNext(boolean v) { hasNext = v; }
+        @JavascriptInterface public boolean isRemote() { return remote; }
+        // Toque no ponto (fração da tela) — botão Play/Pausa do player do PonyFlix.
+        @JavascriptInterface public void tapAt(float fx, float fy) {
+            ui.post(() -> {
+                if (isExternal()) return;              // só o PonyFlix pode pedir toque
+                int[] loc = new int[2];
+                web.getLocationOnScreen(loc);
+                tap(loc[0] + fx * web.getWidth(), loc[1] + fy * web.getHeight());
+                web.requestFocus();
+            });
+        }
         @JavascriptInterface public void setPlayer(boolean v) {
             player = v;
             if (v) ui.post(MainActivity.this::onPlayerReady);
@@ -485,6 +605,7 @@ public class MainActivity extends Activity {
             customCallback = callback;
             ((FrameLayout) getWindow().getDecorView())
                     .addView(customView, new FrameLayout.LayoutParams(-1, -1));
+            cursor.bringToFront();                    // cursor fica por cima do vídeo
             web.setVisibility(View.GONE);
             updateBackBtn();
             immersive();
