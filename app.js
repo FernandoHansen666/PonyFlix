@@ -1,11 +1,11 @@
-﻿/*
+/*
  * PonyFlix Web — versão leve estática
  * By: ScaryHollow
  *
  * Dados: MLP em episodios.js; animes/séries em data/cat/<LETRA>.js + data/ep/*.js
  *   (carregados por <script>, então funciona abrindo o index.html direto / file://)
  *   { "Titulo": { "Temporada N": { "Ep": "url" } } }  — links embed tocam no player, o resto abre no site
- * Capas: assets/covers/<slug>.png (título)  e  assets/tN.png (temporada)
+ * Capas: assets/covers/<slug>.webp (título)  e  assets/tN.png (temporada)
  * Progresso: localStorage
  */
 
@@ -124,12 +124,10 @@ async function openTitle(item) {
   if (seasonsOf(item.name)) goSeasons(item.name);
 }
 
-// Dub/Leg do título (chunks novos: labels por áudio; listas antigas: PONYFLIX_AUDIOS).
+// Legendado/Dublado do título (só animes/séries do catálogo têm áudio).
 function audioLabelsOf(title) {
   const cached = episodeCache[title];
-  if (cached) return Object.keys(cached);
-  const legacy = window.PONYFLIX_AUDIOS && window.PONYFLIX_AUDIOS[title];
-  return legacy ? Object.keys(legacy) : [];
+  return cached ? Object.keys(cached) : [];
 }
 
 // ── Favoritos (localStorage, separado por página via CONFIG.favKey) ──
@@ -143,24 +141,10 @@ function toggleFav(item) {
     ? f.filter((x) => x.name !== item.name) : f.concat([item]));
 }
 
-// ── Capas automáticas (só cache local, sem rede) ───────
-// id TMDB = número em .../video/<id>/... do 1º episódio.
-function tmdbOf(title) {
-  const seasons = seasonsOf(title); if (!seasons) return null;
-  const firstSeason = Object.values(seasons)[0]; if (!firstSeason) return null;
-  const firstUrl = Object.values(firstSeason)[0]; if (!firstUrl) return null;
-  const m = firstUrl.match(/\/video\/(\d+)\//);
-  return m ? m[1] : null;
-}
-// Pôster salvo em visitas anteriores (localStorage "poster_<id>"), se houver.
-function cachedPoster(title) {
-  const id = tmdbOf(title);
-  try { return id ? localStorage.getItem("poster_" + id) : null; } catch { return null; }
-}
+// Pôster do catálogo (TMDB), se o título já está carregado.
 function posterOf(title) {
   const meta = catalogByTitle.get(title);
-  if (meta && meta.poster) return meta.poster;
-  return cachedPoster(title);
+  return (meta && meta.poster) || null;
 }
 
 // ── Componente card ────────────────────────────────────
@@ -224,7 +208,7 @@ function goTitles() {
 function dataItems() {
   return Object.keys(DATA)
     .sort((a, b) => a.localeCompare(b, "pt-BR"))
-    .map((name) => ({ name, tmdb: tmdbOf(name) }));
+    .map((name) => ({ name }));
 }
 
 // Home = favoritos; sem favoritos, os destaques (a lista de antes) ou a lista local.
@@ -384,17 +368,13 @@ function buildAudioPicker(title, onPick) {
   if (labels.length < 2) return null;
   const box = el("div", "audio-sel header-audio");
   box.id = "headerAudio";
-  const catalogAudio = !!episodeCache[title];
-  const legacy = window.PONYFLIX_AUDIOS && window.PONYFLIX_AUDIOS[title];
-  const firstSeason = Object.values(seasonsOf(title) || {})[0] || {};
-  const cur = catalogAudio ? audioPref(title) : audioPref(title, Object.entries(firstSeason));
+  const cur = audioPref(title);
   for (const label of labels) {
-    const val = catalogAudio ? label : (legacy ? legacy[label] : label);
-    const b = el("button", "audio-btn" + (String(val) === String(cur) ? " active" : ""));
+    const b = el("button", "audio-btn" + (label === cur ? " active" : ""));
     b.textContent = label;
     b.addEventListener("click", () => {
-      if (String(val) === String(cur)) return;
-      setAudioPref(title, val);
+      if (label === cur) return;
+      setAudioPref(title, label);
       onPick();
     });
     box.appendChild(b);
@@ -462,36 +442,22 @@ function isEmbed(url) {
       || /^https?:\/\/ok\.ru\/videoembed\//.test(url)
       || /^https?:\/\/[^/]+\/e\/\?/.test(url);
 }
-function audioPref(title, eps) {
+// Áudio escolhido (salvo por título); padrão = o primeiro (Legendado).
+function audioPref(title) {
   const labels = audioLabelsOf(title);
-  if (episodeCache[title]) {
-    let saved = null;
-    try { saved = audioMem[title] || localStorage.getItem("audio_" + title); } catch { saved = audioMem[title] || null; }
-    if (saved && labels.includes(saved)) return saved;
-    return labels[0] || null;
-  }
-  if (audioMem[title]) return audioMem[title];
-  try { const v = localStorage.getItem("audio_" + title); if (v) return v; } catch {}
-  if (!eps) {
-    const legacy = window.PONYFLIX_AUDIOS && window.PONYFLIX_AUDIOS[title];
-    return legacy ? legacy[labels[0]] : null;
-  }
-  const m = eps[0] && eps[0][1].match(/\/video\/(\d+)\//);   // padrão = id da URL (legendado)
-  return m ? m[1] : null;
+  let saved = audioMem[title] || null;
+  try { saved = saved || localStorage.getItem("audio_" + title); } catch {}
+  return saved && labels.includes(saved) ? saved : labels[0] || null;
 }
 // Guarda em memória também (localStorage pode falhar, ex.: file:// em alguns navegadores).
 const audioMem = {};
-function setAudioPref(title, id) {
-  audioMem[title] = String(id);
-  try { localStorage.setItem("audio_" + title, String(id)); } catch {}
+function setAudioPref(title, label) {
+  audioMem[title] = label;
+  try { localStorage.setItem("audio_" + title, label); } catch {}
 }
 
 function openExternal(title, season, eps, idx) {
-  let url = eps[idx][1];
-  if (!episodeCache[title]) {
-    const id = audioPref(title, eps);
-    if (id) url = url.replace(/(\/video\/)\d+(\/)/, `$1${id}$2`);
-  }
+  const url = eps[idx][1];
   // O site de origem não permite iframe: abre a página do episódio lá.
   // No app Android (WebView) a navegação fica dentro do app; no PC abre nova aba.
   markWatched(title, season, idx + 1);
@@ -522,55 +488,51 @@ function openNoReferrer(url, target) {
 function openPlayer(title, season, eps, idx) {
   if (!isEmbed(eps[idx][1])) return openExternal(title, season, eps, idx);
   const labels = audioLabelsOf(title);
-  const catalogAudio = !!episodeCache[title];
-  playerCtx = { title, season, eps, idx, labels, catalogAudio, audioLabel: null, audioId: null };
-  if (catalogAudio) {
-    playerCtx.audioLabel = audioPref(title);
-  } else {
-    // áudio padrão = o id que já está na URL do episódio (o base/legendado)
-    const m = eps[0] && eps[0][1].match(/\/video\/(\d+)\//);
-    playerCtx.audioId = m ? m[1] : null;
-  }
+  playerCtx = { title, season, eps, idx, labels, audioLabel: audioPref(title) };
   buildAudioSelector();
   loadEp(idx);
   $("#player").classList.remove("hidden");
+  // Controle remoto (app Android): o vídeo não recebe foco, então o botão
+  // Play/Pausa já vem selecionado — OK nele toca no centro do vídeo.
+  const pp = $("#playPause");
+  pp.classList.toggle("hidden", !remoteApp());
+  if (remoteApp()) pp.focus();
 }
 
-// URL do episódio já com o áudio (dub/leg) selecionado aplicado.
-function epUrl(idx) {
-  let u = playerCtx.eps[idx][1];
-  if (!playerCtx.catalogAudio && playerCtx.audioId) u = u.replace(/(\/video\/)\d+(\/)/, `$1${playerCtx.audioId}$2`);
-  return u;
+// App Android usado com controle remoto (TV/projetor). No celular é false.
+function remoteApp() {
+  try { return !!(window.PonyApp && window.PonyApp.isRemote()); } catch { return false; }
 }
+// Pede ao app um toque de verdade no centro do vídeo (play/pause do player embutido).
+function tapVideo() {
+  const r = $("#videoFrame").getBoundingClientRect();
+  try { window.PonyApp.tapAt((r.left + r.width / 2) / innerWidth, (r.top + r.height / 2) / innerHeight); } catch {}
+}
+// No controle remoto o embed do pony.tube já começa tocando.
+function withAutoplay(url) {
+  if (!remoteApp() || !/\/videos\/embed\//.test(url)) return url;
+  return url + (url.includes("?") ? "&" : "?") + "autoplay=1";
+}
+
+function epUrl(idx) { return playerCtx.eps[idx][1]; }
 
 // Botões Legendado/Dublado no topo do player (só quando há 2+ versões).
 function buildAudioSelector() {
   const box = $("#audioSel"); box.innerHTML = "";
   const labels = playerCtx.labels || [];
   if (labels.length < 2) return;   // só mostra se houver dub
-  const catalogAudio = playerCtx.catalogAudio;
-  const legacy = window.PONYFLIX_AUDIOS && window.PONYFLIX_AUDIOS[playerCtx.title];
   for (const label of labels) {
-    const val = catalogAudio ? label : (legacy ? legacy[label] : label);
-    const active = catalogAudio ? label === playerCtx.audioLabel : String(val) === String(playerCtx.audioId);
-    const b = el("button", "audio-btn" + (active ? " active" : ""));
+    const b = el("button", "audio-btn" + (label === playerCtx.audioLabel ? " active" : ""));
     b.textContent = label;
     b.addEventListener("click", () => {
-      if (catalogAudio) {
-        if (label === playerCtx.audioLabel) return;
-        setAudioPref(playerCtx.title, label);
-        const seasons = episodeCache[playerCtx.title][label] || {};
-        playerCtx.audioLabel = label;
-        playerCtx.eps = Object.entries(seasons[playerCtx.season] || {});
-        playerCtx.idx = Math.max(0, Math.min(playerCtx.idx, playerCtx.eps.length - 1));
-        buildAudioSelector();       // re-destaca o ativo
-        loadEp(playerCtx.idx);      // recarrega no mesmo episódio
-      } else {
-        if (String(val) === String(playerCtx.audioId)) return;
-        playerCtx.audioId = String(val);
-        buildAudioSelector();
-        loadEp(playerCtx.idx);
-      }
+      if (label === playerCtx.audioLabel) return;
+      setAudioPref(playerCtx.title, label);
+      const seasons = episodeCache[playerCtx.title][label] || {};
+      playerCtx.audioLabel = label;
+      playerCtx.eps = Object.entries(seasons[playerCtx.season] || {});
+      playerCtx.idx = Math.max(0, Math.min(playerCtx.idx, playerCtx.eps.length - 1));
+      buildAudioSelector();       // re-destaca o ativo
+      loadEp(playerCtx.idx);      // recarrega no mesmo episódio
     });
     box.appendChild(b);
   }
@@ -592,7 +554,7 @@ function loadEp(idx) {
     castLoadCurrent();
   } else {
     $("#castPanel").classList.add("hidden");
-    $("#videoFrame").src = epUrl(idx);
+    $("#videoFrame").src = withAutoplay(epUrl(idx));
   }
 }
 function closePlayer() {
@@ -725,13 +687,10 @@ async function boot() {
         FEATURED = (CONFIG.cat ? fx[CONFIG.cat] : [].concat(fx.anime || [], fx.live || [])) || [];
         for (const t of FEATURED) catalogByTitle.set(t.name, t);
       } catch (e) { console.warn("[destaques]", e); }
-    } else if (window.PONYFLIX_DATA) {
-      // Preferência: dados embutidos (episodios.js) — funciona ate via file://
-      DATA = window.PONYFLIX_DATA;
     } else {
-      const res = await fetch("episodios.json");
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      DATA = await res.json();
+      // MLP: dados embutidos (episodios.js) — funciona até via file://
+      DATA = window.PONYFLIX_DATA;
+      if (!DATA) throw new Error("episodios.js não carregou");
     }
   } catch (e) {
     $("#loading").textContent = "Erro ao carregar episódios.";
@@ -826,6 +785,7 @@ $("#backBtn").addEventListener("click", goBack);
 $("#playerBack").addEventListener("click", closePlayer);
 $("#prevEp").addEventListener("click", () => loadEp(playerCtx.idx - 1));
 $("#nextEp").addEventListener("click", () => loadEp(playerCtx.idx + 1));
+$("#playPause").addEventListener("click", tapVideo);
 document.addEventListener("keydown", (e) => {
   const inPlayer = !$("#player").classList.contains("hidden");
   // Digitando na busca: setas/OK ficam nativos; só ArrowDown "sai" p/ a grade.

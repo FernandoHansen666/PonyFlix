@@ -15,13 +15,14 @@ Assiste a todas as temporadas de **My Little Pony** direto do pony.tube.
 ## ✨ Funcionalidades
 
 - 🎬 **Streaming direto** dos episódios do MLP via embed do pony.tube
-- ↗ **Animes e séries** abrem o episódio no player do site de origem (nova aba; no app Android, voltar retorna ao PonyFlix)
+- ↗ **Animes e séries** abrem o episódio no player do site de origem (nova aba; no app Android, voltar retorna à lista de episódios)
 - 🔎 **Busca e letras** no catálogo local de animes e séries (Legendado/Dublado)
 - 📺 **Grade responsiva** de títulos e temporadas com capas personalizadas (2 a 5 colunas conforme a tela)
 - 💾 **Continuar assistindo** — marca o último episódio de cada temporada (salvo no `localStorage`)
 - ⏭️ **Anterior / Próximo** episódio dentro do player
 - 🌐 **100% estático** — roda no GitHub Pages ou até abrindo o `index.html` direto
 - 📱 Funciona em celular, tablet e PC
+- 📺 **App Android** (WebView) com controle remoto para TV/projetor
 
 ---
 
@@ -42,19 +43,25 @@ python -m http.server 8000
 
 ```
 PonyFlix/
-├── index.html        # marcação: splash, grid e player
-├── style.css         # tema PonyFlix (roxo/rosa)
-├── app.js            # navegação + progresso (localStorage)
-├── episodios.js      # dados embutidos do MLP (window.PONYFLIX_DATA)
-├── episodios.json    # mesma base, para servidores/scraper
+├── index.html         # MLP: splash, grid e player
+├── animes.html        # animes (catálogo)
+├── series.html        # séries (catálogo)
+├── style.css          # tema PonyFlix (roxo/rosa)
+├── app.js             # navegação, player, busca, favoritos, progresso (localStorage)
+├── sw.js, manifest.json # PWA (instalável, cache da shell)
+├── episodios.js       # episódios do MLP (window.PONYFLIX_DATA)
 ├── data/
-│   ├── cat/index.js   # quantos títulos cada letra tem (carrega na abertura)
+│   ├── cat/index.js    # quantos títulos cada letra tem (carrega na abertura)
 │   ├── cat/featured.js # títulos da tela inicial
-│   ├── cat/<LETRA>.js # títulos da letra (carrega só ao clicar na letra)
-│   └── ep/t<id>.js  # temporadas e links de um título (carrega só ao abrir o título)
-└── assets/
-    ├── covers/*.png  # capa por título (nome = slug do título)
-    └── tN.png        # capa da temporada N
+│   ├── cat/<LETRA>.js  # títulos da letra (carrega só ao clicar na letra)
+│   └── ep/t<id>.js     # temporadas e links de um título (carrega só ao abrir o título)
+├── assets/
+│   ├── covers/*.webp   # capa por título do MLP (nome = slug do título)
+│   └── tN.png          # capa da temporada N
+├── tools/
+│   ├── build-catalog.py # gera data/cat + data/ep a partir do meusdoramas
+│   └── anime-ids.js     # ids TMDB de animes (separa animes de séries)
+└── android/           # app Android (WebView) — gera apk/PonyFlix-v<versão>.apk
 ```
 
 Navegação: **Títulos → Temporadas → Episódios → Player**.
@@ -62,22 +69,38 @@ Navegação: **Títulos → Temporadas → Episódios → Player**.
 
 ---
 
-## 📱 Gerar APK (opcional)
+## 📱 App Android
 
-Por ser uma página web, dá pra empacotar num APK Android — é basicamente o que o app Kivy original fazia (um WebView).
+`android/` é um app WebView que abre o site. No episódio do site de origem ele mostra
+**◀ Voltar / Próximo ▶** e, com controle remoto (TV/projetor), assume as teclas:
+OK = play/pause, ◀▶ = −/+10 s, ▲ ou VOLTAR = botões, ▼ = tempo,
+Opções (ou outra tecla sem função) = cursor de mouse (setas movem, OK clica).
+No player do PonyFlix (MLP), o vídeo começa sozinho e o botão **⏯ Play/Pausa** já vem selecionado.
 
-- **[Capacitor](https://capacitorjs.com)** — empacota os arquivos dentro do APK (funciona sem depender do Pages). Precisa de Node.js + Android Studio.
-- **[PWABuilder](https://www.pwabuilder.com)** — zero código: cola a URL do GitHub Pages e ele gera o APK.
+Gerar o APK (JDK 17 + Android SDK):
+
+```bash
+cd android
+gradle assembleDebug     # copia para apk/PonyFlix-v<versão>.apk na raiz
+```
+
+Suba `versionCode`/`versionName` em `android/app/build.gradle` a cada versão nova.
+O workflow **Build APK** (GitHub Actions) também gera o APK a cada mudança em `android/`.
 
 ---
 
 ## 🔄 Atualizar episódios
 
-O MLP (`episodios.json`) é editado à mão, no formato `{ "Título": { "Temporada": { "Episódio": "embed_url" } } }`.
+O MLP (`episodios.js`) é editado à mão, no formato `{ "Título": { "Temporada": { "Episódio": "embed_url" } } }`.
 
 Animes e séries usam `data/cat/<LETRA>.js` + `data/ep/*.js`: um índice estático de links
 para o player do meusdoramas (`/#/video/<tmdb>/<temporada>/<episódio>/`; dublado = tmdb + `1`).
 O app não faz nenhuma requisição à API deles; o vídeo só é aberto no site deles.
+Para atualizar o catálogo:
+
+```bash
+python tools/build-catalog.py
+```
 
 ---
 

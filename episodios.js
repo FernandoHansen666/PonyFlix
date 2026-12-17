@@ -1,4 +1,4 @@
-// Gerado a partir de episodios.json — permite abrir o site via file:// tambem.
+// Episódios do MLP (editar à mão). Carregado por <script>: funciona até via file://.
 window.PONYFLIX_DATA = {
   "My Little Pony": {
     "Temporada 1": {
