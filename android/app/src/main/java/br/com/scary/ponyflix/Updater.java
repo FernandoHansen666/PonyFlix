@@ -54,7 +54,9 @@ final class Updater {
                 JSONArray assets = rel.optJSONArray("assets");
                 for (int i = 0; assets != null && i < assets.length(); i++) {
                     JSONObject a = assets.getJSONObject(i);
-                    if (a.optString("name").endsWith(".apk")) url = a.optString("browser_download_url");
+                    // Endereço da API (sempre o arquivo atual; o link público pode
+                    // vir do cache se o APK da mesma versão for substituído).
+                    if (a.optString("name").endsWith(".apk")) url = a.optString("url");
                 }
                 String cur = currentVersion();
                 if (url == null || compare(tag, cur) <= 0) return;
@@ -95,6 +97,7 @@ final class Updater {
             File f = apkFile();
             try {
                 HttpURLConnection c = open(url);
+                c.setRequestProperty("Accept", "application/octet-stream");
                 long total = c.getContentLengthLong();
                 try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(f)) {
                     byte[] buf = new byte[16384];
