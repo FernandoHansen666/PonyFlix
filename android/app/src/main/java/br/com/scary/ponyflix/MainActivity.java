@@ -97,7 +97,6 @@ public class MainActivity extends Activity {
             @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) {
                 updateBackBtn();
                 runPendingNext();
-                if (!isExternal()) hideCursor();
             }
             @Override public void onPageFinished(WebView v, String url) {
                 runPendingNext();
@@ -215,15 +214,17 @@ public class MainActivity extends Activity {
     public boolean dispatchKeyEvent(KeyEvent e) {
         int k = e.getKeyCode();
         if (isDpad(k)) remote = true;
-        if (!remote || !isExternal()) return super.dispatchKeyEvent(e);
+        if (!remote) return super.dispatchKeyEvent(e);
 
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
 
+        // Cursor de mouse: em qualquer tela (PonyFlix, player do MLP, site externo).
         if (cursor.getVisibility() == View.VISIBLE) return cursorKey(e);
         if (isCursorKey(e)) {
             if (down && e.getRepeatCount() == 0) showCursor();
             return true;
         }
+        if (!isExternal()) return super.dispatchKeyEvent(e);
 
         if (k == KeyEvent.KEYCODE_BACK) {
             if (down && e.getRepeatCount() == 0) {
@@ -314,8 +315,10 @@ public class MainActivity extends Activity {
     private boolean isCursorKey(KeyEvent e) {
         int k = e.getKeyCode();
         if (k == KeyEvent.KEYCODE_MENU || k == KeyEvent.KEYCODE_SETTINGS) return true;
-        if (e.isSystem() || isDpad(k)) return false;
+        if (e.isSystem() || isDpad(k) || e.isPrintingKey()) return false;   // texto (busca) não liga
         switch (k) {
+            case KeyEvent.KEYCODE_DEL: case KeyEvent.KEYCODE_FORWARD_DEL: case KeyEvent.KEYCODE_TAB:
+            case KeyEvent.KEYCODE_MOVE_HOME: case KeyEvent.KEYCODE_MOVE_END:
             case KeyEvent.KEYCODE_ENTER: case KeyEvent.KEYCODE_NUMPAD_ENTER:
             case KeyEvent.KEYCODE_SPACE: case KeyEvent.KEYCODE_ESCAPE:
             case KeyEvent.KEYCODE_CHANNEL_UP: case KeyEvent.KEYCODE_CHANNEL_DOWN:

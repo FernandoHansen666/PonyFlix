@@ -75,7 +75,8 @@ Navegação: **Títulos → Temporadas → Episódios → Player**.
 **◀ Voltar · ◀ Anterior · ⏯ Play/Pausa · Próximo ▶** (Play/Pausa só no controle) e,
 com controle remoto (TV/projetor), assume as teclas:
 OK = play/pause, ◀▶ = −/+10 s, ▲ ou VOLTAR = botões, ▼ = tempo, ⏮/⏭ ou CH−/CH+ = episódio,
-Opções (ou outra tecla sem função) = cursor de mouse (setas movem, OK clica).
+Opções (ou outra tecla sem função) = cursor de mouse em qualquer tela, inclusive no
+player do MLP (setas movem, OK clica como um toque, VOLTAR esconde).
 No player do PonyFlix (MLP), o vídeo começa sozinho e o botão **⏯ Play/Pausa** já vem selecionado
 (controla o embed do pony.tube pela API dele, `?api=1`).
 
