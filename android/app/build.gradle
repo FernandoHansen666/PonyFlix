@@ -10,8 +10,8 @@ android {
         applicationId "br.com.scary.ponyflix"
         minSdk 21
         targetSdk 34
-        versionCode 1
-        versionName "1.0"
+        versionCode 2
+        versionName "1.1"
     }
 
     buildTypes {
@@ -23,5 +23,20 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+// Depois de cada build, guarda uma cópia em <raiz do projeto>/apk com a versão
+// no nome (PonyFlix-v1.1.apk; release ganha o sufixo -release).
+android.applicationVariants.all { variant ->
+    variant.assembleProvider.get().doLast {
+        def suffix = variant.buildType.name == "debug" ? "" : "-${variant.buildType.name}"
+        def name = "PonyFlix-v${variant.versionName}${suffix}.apk"
+        copy {
+            from variant.outputs.collect { it.outputFile }
+            into rootProject.file("../apk")
+            rename { name }
+        }
+        println "APK salvo em apk/${name}"
     }
 }
