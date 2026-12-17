@@ -72,10 +72,12 @@ Navegação: **Títulos → Temporadas → Episódios → Player**.
 ## 📱 App Android
 
 `android/` é um app WebView que abre o site. No episódio do site de origem ele mostra
-**◀ Voltar / Próximo ▶** e, com controle remoto (TV/projetor), assume as teclas:
-OK = play/pause, ◀▶ = −/+10 s, ▲ ou VOLTAR = botões, ▼ = tempo,
+**◀ Voltar · ◀ Anterior · ⏯ Play/Pausa · Próximo ▶** (Play/Pausa só no controle) e,
+com controle remoto (TV/projetor), assume as teclas:
+OK = play/pause, ◀▶ = −/+10 s, ▲ ou VOLTAR = botões, ▼ = tempo, ⏮/⏭ ou CH−/CH+ = episódio,
 Opções (ou outra tecla sem função) = cursor de mouse (setas movem, OK clica).
-No player do PonyFlix (MLP), o vídeo começa sozinho e o botão **⏯ Play/Pausa** já vem selecionado.
+No player do PonyFlix (MLP), o vídeo começa sozinho e o botão **⏯ Play/Pausa** já vem selecionado
+(controla o embed do pony.tube pela API dele, `?api=1`).
 
 Gerar o APK (JDK 17 + Android SDK):
 

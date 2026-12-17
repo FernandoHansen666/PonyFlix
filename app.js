@@ -465,6 +465,7 @@ function openExternal(title, season, eps, idx) {
     // Ao voltar, a página recarrega: guarda onde estava pra reabrir os episódios.
     try { sessionStorage.setItem(RETURN_KEY, JSON.stringify({ title, season, idx })); } catch {}
     try { window.PonyApp && window.PonyApp.setHasNext(idx + 1 < eps.length); } catch {}
+    try { window.PonyApp && window.PonyApp.setHasPrev(idx > 0); } catch {}   // app 1.5+
     openNoReferrer(url, "_self");      // app Android (WebView): abre lá; VOLTAR retorna
   } else {
     openNoReferrer(url, "_blank");
@@ -493,7 +494,7 @@ function openPlayer(title, season, eps, idx) {
   loadEp(idx);
   $("#player").classList.remove("hidden");
   // Controle remoto (app Android): o vídeo não recebe foco, então o botão
-  // Play/Pausa já vem selecionado — OK nele toca no centro do vídeo.
+  // Play/Pausa já vem selecionado — OK nele dá play/pausa pela API do pony.tube.
   const pp = $("#playPause");
   pp.classList.toggle("hidden", !remoteApp());
   if (remoteApp()) pp.focus();
@@ -503,17 +504,42 @@ function openPlayer(title, season, eps, idx) {
 function remoteApp() {
   try { return !!(window.PonyApp && window.PonyApp.isRemote()); } catch { return false; }
 }
-// Pede ao app um toque de verdade no centro do vídeo (play/pause do player embutido).
-function tapVideo() {
-  const r = $("#videoFrame").getBoundingClientRect();
-  try { window.PonyApp.tapAt((r.left + r.width / 2) / innerWidth, (r.top + r.height / 2) / innerHeight); } catch {}
+// ── API do player do pony.tube (PeerTube, ?api=1) ──
+// Conversa por postMessage (protocolo jschannel): o embed pede um "__ready",
+// a página responde, e aí aceita play/pause/isPlaying. Só no controle remoto.
+const pt = { seq: 0, waits: {}, autoplay: false };
+addEventListener("message", (e) => {
+  const frame = $("#videoFrame");
+  if (!frame || e.source !== frame.contentWindow) return;
+  let m;
+  try { m = typeof e.data === "string" ? JSON.parse(e.data) : e.data; } catch { return; }
+  if (!m) return;
+  if (m.method === "peertube::__ready" && m.params && m.params.type === "publish-request") {
+    e.source.postMessage(JSON.stringify({ method: "peertube::__ready", params: { type: "publish-reply", publish: [] } }), "*");
+    if (pt.autoplay) { pt.autoplay = false; ptCall("play"); }   // projetor: já começa tocando
+  } else if (m.id !== undefined && pt.waits[m.id]) {
+    pt.waits[m.id](m.result);
+    delete pt.waits[m.id];
+  }
+});
+function ptCall(method, params) {
+  return new Promise((resolve) => {
+    const id = ++pt.seq;
+    pt.waits[id] = resolve;
+    $("#videoFrame").contentWindow.postMessage(JSON.stringify({ id, method: "peertube::" + method, params }), "*");
+    setTimeout(() => { if (pt.waits[id]) { delete pt.waits[id]; resolve(null); } }, 3000);
+  });
 }
-// No controle remoto o embed do pony.tube já começa tocando.
-function withAutoplay(url) {
+async function togglePlay() {
+  const playing = await ptCall("isPlaying");
+  ptCall(playing ? "pause" : "play");
+}
+// No controle remoto o embed do pony.tube liga a API (e o autoplay, de reserva).
+function embedUrl(url) {
   if (!remoteApp() || !/\/videos\/embed\//.test(url)) return url;
-  return url + (url.includes("?") ? "&" : "?") + "autoplay=1";
+  pt.autoplay = true;
+  return url + (url.includes("?") ? "&" : "?") + "api=1&autoplay=1";
 }
-
 function epUrl(idx) { return playerCtx.eps[idx][1]; }
 
 // Botões Legendado/Dublado no topo do player (só quando há 2+ versões).
@@ -554,7 +580,7 @@ function loadEp(idx) {
     castLoadCurrent();
   } else {
     $("#castPanel").classList.add("hidden");
-    $("#videoFrame").src = withAutoplay(epUrl(idx));
+    $("#videoFrame").src = embedUrl(epUrl(idx));
   }
 }
 function closePlayer() {
@@ -724,14 +750,16 @@ async function restoreReturn() {
 let bootReady = null;
 window.addEventListener("pageshow", (e) => { if (e.persisted) bootReady = restoreReturn(); });
 
-// Botão "Próximo" do app Android: o app volta pra cá e pede o episódio seguinte.
-window.__ponyNext = function () {
+// Botões "Próximo"/"Anterior" do app Android: o app volta pra cá e pede o
+// episódio seguinte (step = 1) ou o anterior (step = -1).
+window.__ponyNext = function (step = 1) {
   Promise.resolve(bootReady).then(() => {
     const r = lastReturn;
     lastReturn = null;
     if (!r || state.title !== r.title || state.season !== r.season) return;
     const eps = Object.entries(seasonsOf(r.title)?.[r.season] || {});
-    if (r.idx + 1 < eps.length) openPlayer(r.title, r.season, eps, r.idx + 1);
+    const to = r.idx + step;
+    if (to >= 0 && to < eps.length) openPlayer(r.title, r.season, eps, to);
   });
   return true;
 };
@@ -785,7 +813,7 @@ $("#backBtn").addEventListener("click", goBack);
 $("#playerBack").addEventListener("click", closePlayer);
 $("#prevEp").addEventListener("click", () => loadEp(playerCtx.idx - 1));
 $("#nextEp").addEventListener("click", () => loadEp(playerCtx.idx + 1));
-$("#playPause").addEventListener("click", tapVideo);
+$("#playPause").addEventListener("click", togglePlay);
 document.addEventListener("keydown", (e) => {
   const inPlayer = !$("#player").classList.contains("hidden");
   // Digitando na busca: setas/OK ficam nativos; só ArrowDown "sai" p/ a grade.

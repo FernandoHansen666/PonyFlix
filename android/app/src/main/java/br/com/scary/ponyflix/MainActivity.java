@@ -31,6 +31,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import org.json.JSONObject;
@@ -47,14 +48,18 @@ public class MainActivity extends Activity {
 
     private WebView web;
     private Button backBtn;                  // "Voltar" flutuante sobre o site externo
+    private Button prevBtn;                  // "Anterior" flutuante sobre o site externo
+    private Button playBtn;                  // "Play/Pausa" (só no controle, com vídeo controlável)
     private Button nextBtn;                  // "Próximo" flutuante sobre o site externo
     private TextView osd;                    // aviso na tela: tempo, play/pause, dicas
     private CursorView cursor;               // cursor de mouse (controle remoto, site externo)
+    private boolean cursorPlaced;            // já foi mostrado: mantém a posição
     private Updater updater;                 // atualização pelas Releases do GitHub
     private final Handler ui = new Handler(Looper.getMainLooper());
     private volatile boolean hasNext;        // o app web avisa se há próximo episódio
+    private volatile boolean hasPrev;        // ... e se há anterior
     private volatile boolean player;         // a página do episódio tem <video> controlável
-    private boolean pendingNext;             // voltando pro PonyFlix pra abrir o próximo
+    private int pendingStep;                 // voltando pro PonyFlix pra abrir o próximo (+1) / anterior (-1)
     private boolean remote;                  // usando controle remoto (TV/projetor)
     private boolean overlayShown;            // controle: botões chamados (▲ ou VOLTAR)
     private String externalJs;               // assets/external.js (window.__pony)
@@ -107,8 +112,12 @@ public class MainActivity extends Activity {
         // no site externo (somem em tela cheia; no controle, só quando chamados).
         backBtn = overlayBtn("◀  Voltar");
         backBtn.setOnClickListener(b -> backToApp());
+        prevBtn = overlayBtn("◀  Anterior");
+        prevBtn.setOnClickListener(b -> goStep(-1));
+        playBtn = overlayBtn("⏯  Play/Pausa");
+        playBtn.setOnClickListener(b -> { js("window.__pony.toggle()", v -> showInfo(v, null)); scheduleOverlayHide(); });
         nextBtn = overlayBtn("Próximo  ▶");
-        nextBtn.setOnClickListener(b -> goNext());
+        nextBtn.setOnClickListener(b -> goStep(1));
 
         osd = new TextView(this);
         osd.setTextColor(Color.WHITE);
@@ -129,9 +138,19 @@ public class MainActivity extends Activity {
         FrameLayout.LayoutParams lpBack = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
         lpBack.setMargins(dp(16), dp(16), 0, 0);
         root.addView(backBtn, lpBack);
-        FrameLayout.LayoutParams lpNext = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
-        lpNext.setMargins(0, dp(16), dp(16), 0);
-        root.addView(nextBtn, lpNext);
+        // Anterior · Play/Pausa · Próximo lado a lado, no canto de cima à direita.
+        LinearLayout epNav = new LinearLayout(this);
+        epNav.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams lpPrev = new LinearLayout.LayoutParams(-2, -2);
+        lpPrev.setMargins(0, 0, dp(12), 0);
+        epNav.addView(prevBtn, lpPrev);
+        LinearLayout.LayoutParams lpPlay = new LinearLayout.LayoutParams(-2, -2);
+        lpPlay.setMargins(0, 0, dp(12), 0);
+        epNav.addView(playBtn, lpPlay);
+        epNav.addView(nextBtn, new LinearLayout.LayoutParams(-2, -2));
+        FrameLayout.LayoutParams lpNav = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+        lpNav.setMargins(0, dp(16), dp(16), 0);
+        root.addView(epNav, lpNav);
         FrameLayout.LayoutParams lpOsd = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         lpOsd.setMargins(dp(16), 0, dp(16), dp(32));
         root.addView(osd, lpOsd);
@@ -215,19 +234,23 @@ public class MainActivity extends Activity {
             return true;
         }
         if ((k == KeyEvent.KEYCODE_MEDIA_NEXT || k == KeyEvent.KEYCODE_CHANNEL_UP) && hasNext) {
-            if (down) goNext();
+            if (down) goStep(1);
+            return true;
+        }
+        if ((k == KeyEvent.KEYCODE_MEDIA_PREVIOUS || k == KeyEvent.KEYCODE_CHANNEL_DOWN) && hasPrev) {
+            if (down) goStep(-1);
             return true;
         }
 
-        // Botões "Voltar/Próximo" selecionados: setas trocam, OK clica (padrão).
+        // Botões "Voltar/Anterior/Play/Próximo" selecionados: setas trocam, OK clica (padrão).
         if (overlayFocused()) {
             if (down) scheduleOverlayHide();
             switch (k) {
                 case KeyEvent.KEYCODE_DPAD_LEFT:
-                    if (down) backBtn.requestFocus();
+                    if (down) moveOverlayFocus(-1);
                     return true;
                 case KeyEvent.KEYCODE_DPAD_RIGHT:
-                    if (down && nextBtn.getVisibility() == View.VISIBLE) nextBtn.requestFocus();
+                    if (down) moveOverlayFocus(1);
                     return true;
                 case KeyEvent.KEYCODE_DPAD_UP:
                     return true;
@@ -298,6 +321,7 @@ public class MainActivity extends Activity {
             case KeyEvent.KEYCODE_CHANNEL_UP: case KeyEvent.KEYCODE_CHANNEL_DOWN:
             case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE: case KeyEvent.KEYCODE_MEDIA_PLAY:
             case KeyEvent.KEYCODE_MEDIA_PAUSE: case KeyEvent.KEYCODE_MEDIA_NEXT:
+            case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
             case KeyEvent.KEYCODE_MEDIA_REWIND: case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
             case KeyEvent.KEYCODE_UNKNOWN:
                 return false;
@@ -307,9 +331,15 @@ public class MainActivity extends Activity {
 
     private void showCursor() {
         if (overlayFocused() || overlayShown) hideOverlay();
+        // Volta onde estava; só na primeira vez aparece no meio da tela.
         View root = getWindow().getDecorView();
-        cursor.setTranslationX(root.getWidth() / 2f);
-        cursor.setTranslationY(root.getHeight() / 2f);
+        if (!cursorPlaced) {
+            cursorPlaced = true;
+            cursor.setTranslationX(root.getWidth() / 2f);
+            cursor.setTranslationY(root.getHeight() / 2f);
+        }
+        cursor.setTranslationX(Math.min(cursor.getTranslationX(), root.getWidth() - dp(4)));
+        cursor.setTranslationY(Math.min(cursor.getTranslationY(), root.getHeight() - dp(4)));
         cursor.setVisibility(View.VISIBLE);
         cursor.bringToFront();
         showOsd("Cursor: setas movem • OK clica • VOLTAR esconde");
@@ -445,7 +475,8 @@ public class MainActivity extends Activity {
     private void showOverlay() {
         overlayShown = true;
         updateBackBtn();
-        backBtn.requestFocus();
+        // Com vídeo controlável, já seleciona o Play/Pausa; senão, o Voltar.
+        (playBtn.getVisibility() == View.VISIBLE ? playBtn : backBtn).requestFocus();
         scheduleOverlayHide();
     }
 
@@ -462,11 +493,22 @@ public class MainActivity extends Activity {
     }
 
     private boolean overlayFocused() {
-        return backBtn.isFocused() || nextBtn.isFocused();
+        return backBtn.isFocused() || prevBtn.isFocused() || playBtn.isFocused() || nextBtn.isFocused();
     }
 
-    private void goNext() {
-        pendingNext = true;
+    // ◀▶ entre os botões visíveis: Voltar · Anterior · Play/Pausa · Próximo.
+    private void moveOverlayFocus(int dir) {
+        Button[] order = {backBtn, prevBtn, playBtn, nextBtn};
+        int cur = 0;
+        for (int i = 0; i < order.length; i++) if (order[i].isFocused()) cur = i;
+        for (int i = cur + dir; i >= 0 && i < order.length; i += dir) {
+            if (order[i].getVisibility() == View.VISIBLE) { order[i].requestFocus(); return; }
+        }
+    }
+
+    // Próximo (+1) / anterior (-1): volta pro PonyFlix, que abre o episódio.
+    private void goStep(int step) {
+        pendingStep = step;
         backToApp();
     }
 
@@ -523,15 +565,17 @@ public class MainActivity extends Activity {
         boolean show = isExternal() && customView == null && (!remote || overlayShown);
         if (!show && overlayFocused()) web.requestFocus();
         backBtn.setVisibility(show ? View.VISIBLE : View.GONE);
+        prevBtn.setVisibility(show && hasPrev ? View.VISIBLE : View.GONE);
+        playBtn.setVisibility(show && remote && player ? View.VISIBLE : View.GONE);
         nextBtn.setVisibility(show && hasNext ? View.VISIBLE : View.GONE);
     }
 
-    // De volta ao PonyFlix: pede pro app web abrir o próximo episódio. Se a página
+    // De volta ao PonyFlix: pede pro app web abrir o próximo/anterior. Se a página
     // ainda não carregou o script, devolve null e tenta de novo no próximo evento.
     private void runPendingNext() {
-        if (!pendingNext || isExternal()) return;
-        web.evaluateJavascript("(window.__ponyNext ? window.__ponyNext() : null)", value -> {
-            if ("true".equals(value)) pendingNext = false;
+        if (pendingStep == 0 || isExternal()) return;
+        web.evaluateJavascript("(window.__ponyNext ? window.__ponyNext(" + pendingStep + ") : null)", value -> {
+            if ("true".equals(value)) pendingStep = 0;
         });
     }
 
@@ -564,17 +608,9 @@ public class MainActivity extends Activity {
     // Chamado pela página (window.PonyApp). Roda fora da thread de UI.
     private class Bridge {
         @JavascriptInterface public void setHasNext(boolean v) { hasNext = v; }
+        @JavascriptInterface public void setHasPrev(boolean v) { hasPrev = v; }
+        // O player do PonyFlix mostra o botão Play/Pausa só no controle remoto.
         @JavascriptInterface public boolean isRemote() { return remote; }
-        // Toque no ponto (fração da tela) — botão Play/Pausa do player do PonyFlix.
-        @JavascriptInterface public void tapAt(float fx, float fy) {
-            ui.post(() -> {
-                if (isExternal()) return;              // só o PonyFlix pode pedir toque
-                int[] loc = new int[2];
-                web.getLocationOnScreen(loc);
-                tap(loc[0] + fx * web.getWidth(), loc[1] + fy * web.getHeight());
-                web.requestFocus();
-            });
-        }
         @JavascriptInterface public void setPlayer(boolean v) {
             player = v;
             if (v) ui.post(MainActivity.this::onPlayerReady);
