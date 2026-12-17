@@ -14,7 +14,9 @@ Assiste a todas as temporadas de **My Little Pony** direto do pony.tube.
     
 ## ✨ Funcionalidades
 
-- 🎬 **Streaming direto** dos episódios via embed do pony.tube
+- 🎬 **Streaming direto** dos episódios do MLP via embed do pony.tube
+- ↗ **Animes e séries** abrem o episódio no player do site de origem (nova aba; no app Android, voltar retorna ao PonyFlix)
+- 🔎 **Busca e letras** no catálogo local de animes e séries (Legendado/Dublado)
 - 📺 **Grade responsiva** de títulos e temporadas com capas personalizadas (2 a 5 colunas conforme a tela)
 - 💾 **Continuar assistindo** — marca o último episódio de cada temporada (salvo no `localStorage`)
 - ⏭️ **Anterior / Próximo** episódio dentro do player
@@ -43,8 +45,11 @@ PonyFlix/
 ├── index.html        # marcação: splash, grid e player
 ├── style.css         # tema PonyFlix (roxo/rosa)
 ├── app.js            # navegação + progresso (localStorage)
-├── episodios.js      # dados embutidos (window.PONYFLIX_DATA)
+├── episodios.js      # dados embutidos do MLP (window.PONYFLIX_DATA)
 ├── episodios.json    # mesma base, para servidores/scraper
+├── data/
+│   ├── catalogo.json # índice de animes/séries (título, pôster, áudios)
+│   └── ep/NN.json    # temporadas e links dos episódios agrupados por título
 └── assets/
     ├── covers/*.png  # capa por título (nome = slug do título)
     └── tN.png        # capa da temporada N
@@ -66,8 +71,11 @@ Por ser uma página web, dá pra empacotar num APK Android — é basicamente o 
 
 ## 🔄 Atualizar episódios
 
+O MLP (`episodios.json`) é editado à mão, no formato `{ "Título": { "Temporada": { "Episódio": "embed_url" } } }`.
 
-É só editar o `episodios.json`, seguindo o formato `{ "Título": { "Temporada": { "Episódio": "embed_url" } } }`.
+Animes e séries usam `data/catalogo.json` + `data/ep/*.json`: um índice estático de links
+para o player do meusdoramas (`/#/video/<tmdb>/<temporada>/<episódio>/`; dublado = tmdb + `1`).
+O app não faz nenhuma requisição à API deles; o vídeo só é aberto no site deles.
 
 ---
 
@@ -75,7 +83,8 @@ Por ser uma página web, dá pra empacotar num APK Android — é basicamente o 
 
 - HTML5 + CSS3 (grid responsivo, tema custom)
 - JavaScript puro (sem dependências)
-- [pony.tube](https://pony.tube) — fonte dos vídeos (embeds PeerTube)
+- [pony.tube](https://pony.tube) — fonte dos vídeos do MLP (embeds PeerTube)
+- [meusdoramas](https://serv01.meusdoramas.club) — player dos episódios de animes/séries (links externos)
 
 ---
 

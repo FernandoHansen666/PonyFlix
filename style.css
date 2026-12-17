@@ -319,6 +319,8 @@ google-cast-launcher:focus-visible, [tabindex]:focus-visible {
   background: linear-gradient(135deg, var(--accent2), var(--accent));
   color: #fff; border-color: rgba(255,255,255,.25);
 }
+.ep-audio { justify-content: flex-end; padding: 2px 0 4px; }
+.ep-audio .audio-btn { padding: 7px 16px; font-size: 13px; }
 
 .player-nav { display: flex; gap: 8px; flex: 0 0 auto; }
 .nav-btn {

@@ -78,6 +78,12 @@ public class MainActivity extends Activity {
                 chrome.onHideCustomView();
                 return true;
             }
+            // Fora do PonyFlix (episódio aberto no site externo): volta pro app.
+            String cur = web.getUrl();
+            if (cur != null && !cur.startsWith(SITE) && web.canGoBack()) {
+                web.goBack();
+                return true;
+            }
             web.evaluateJavascript("(window.__ponyBack ? window.__ponyBack() : true)", value -> {
                 if ("false".equals(value)) finish();  // já na home → fecha o app
             });

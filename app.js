@@ -2,7 +2,8 @@
  * PonyFlix Web — versão leve estática
  * By: ScaryHollow
  *
- * Dados: episodios.json  { "Titulo": { "Temporada N": { "Ep": "embed_url" } } }
+ * Dados: MLP em episodios.js; animes/séries em data/catalogo.json + data/ep/*.json
+ *   { "Titulo": { "Temporada N": { "Ep": "url" } } }  — links embed tocam no player, o resto abre no site
  * Capas: assets/covers/<slug>.png (título)  e  assets/tN.png (temporada)
  * Progresso: localStorage
  */
@@ -13,6 +14,9 @@ const el = (tag, cls) => { const e = document.createElement(tag); if (cls) e.cla
 const PROGRESS_KEY = "ponyflix_progress";
 
 let DATA = {};
+let CATALOG = [];
+let catalogByTitle = new Map();
+const episodeCache = {};
 let progress = loadProgress();
 
 // estado de navegação
@@ -52,39 +56,46 @@ function seasonCover(season) {
   return /^\d+$/.test(num) ? `assets/t${num}.png` : null;
 }
 
-// ── Catálogo (padrão do JSON + dinâmico via API) ───────
-const SITE = "https://serv01.meusdoramas.club";
-const dynCatalog = {};   // títulos carregados sob demanda (busca/favoritos)
-const dynAudios = {};    // { nome: { Legendado: id, Dublado: id } } dos dinâmicos
+// ── Catálogo ───────────────────────────────────────────
+// MLP (episodios.js) usa DATA local; animes/séries usam CATALOG + chunks em data/ep/.
+// Nada é buscado no servidor dos vídeos: busca, letras e capas são locais.
+function hasTitle(title) { return catalogByTitle.has(title) || !!DATA[title]; }
 
-function seasonsOf(title) { return dynCatalog[title] || DATA[title]; }
-function fetchJson(url) {
-  return fetch(url).then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); });
-}
-function cleanName(t) { return String(t).replace(/^\d+\s*-\s*/, "").trim(); }
-
-// Constrói { "Temporada N": { "Episódio M": url } } a partir do get-post.php.
-function buildSeasons(d) {
-  const out = {}, eps = d.episodes || {};
-  for (const s of Object.keys(eps).sort((a, b) => a - b)) {
-    const season = {};
-    for (const e of Object.keys(eps[s]).sort((a, b) => a - b))
-      season[`Episódio ${e}`] = `${SITE}/#/video/${d.tmdb}/${s}/${e}/`;
-    out[`Temporada ${s}`] = season;
-  }
-  return out;
+function seasonsOf(title) {
+  const cached = episodeCache[title];
+  if (cached) return cached[audioPref(title)] || Object.values(cached)[0];
+  return DATA[title];
 }
 
-// Abre um título: usa o que já existe, ou carrega os episódios sob demanda.
 async function openTitle(item) {
-  if (item.audios) dynAudios[item.name] = item.audios;   // dub/leg do dinâmico
-  if (seasonsOf(item.name)) return goSeasons(item.name);
-  if (!item.post_id) return;
-  try {
-    const d = await fetchJson(`${SITE}/posts/get-post.php?id=${item.post_id}`);
-    dynCatalog[item.name] = buildSeasons(d);
-    goSeasons(item.name);
-  } catch (e) { console.error("[openTitle]", e); }
+  const meta = catalogByTitle.get(item.name) || item;
+  if (CATALOG.length) {
+    if (!episodeCache[meta.name]) {
+      showView(msgEl("Carregando…"));
+      try {
+        const res = await fetch(meta.file);
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const chunk = await res.json();
+        const data = chunk[meta.key];
+        if (!data) throw new Error("título sem episódios");
+        episodeCache[meta.name] = data;
+      } catch (e) {
+        console.error("[episodios]", e);
+        showView(msgEl("Erro ao carregar episódios."));
+        return;
+      }
+    }
+    return goSeasons(meta.name);
+  }
+  if (seasonsOf(meta.name)) goSeasons(meta.name);
+}
+
+// Dub/Leg do título (chunks novos: labels por áudio; listas antigas: PONYFLIX_AUDIOS).
+function audioLabelsOf(title) {
+  const cached = episodeCache[title];
+  if (cached) return Object.keys(cached);
+  const legacy = window.PONYFLIX_AUDIOS && window.PONYFLIX_AUDIOS[title];
+  return legacy ? Object.keys(legacy) : [];
 }
 
 // ── Favoritos (localStorage, separado por página via CONFIG.favKey) ──
@@ -98,45 +109,25 @@ function toggleFav(item) {
     ? f.filter((x) => x.name !== item.name) : f.concat([item]));
 }
 
-// ── Capas automáticas (TMDB via meusdoramas) ───────────
-function seriesRef(title) {
+// ── Capas automáticas (só cache local, sem rede) ───────
+// id TMDB = número em .../video/<id>/... do 1º episódio.
+function tmdbOf(title) {
   const seasons = seasonsOf(title); if (!seasons) return null;
   const firstSeason = Object.values(seasons)[0]; if (!firstSeason) return null;
   const firstUrl = Object.values(firstSeason)[0]; if (!firstUrl) return null;
   const m = firstUrl.match(/\/video\/(\d+)\//);
-  try { return m ? { id: m[1], origin: new URL(firstUrl).origin } : null; }
-  catch { return null; }
+  return m ? m[1] : null;
 }
-function tmdbOf(name) { const r = seriesRef(name); return r ? r.id : null; }
-
-const posterCache = {};
-async function fetchPoster(ref) {
-  if (!ref) return null;
-  if (posterCache[ref.id]) return posterCache[ref.id];
-  const cached = localStorage.getItem("poster_" + ref.id);
-  if (cached) return (posterCache[ref.id] = cached);
-  try {
-    const r = await fetch(`${ref.origin}/search.php?term=${ref.id}`);
-    const arr = await r.json();
-    const it = arr.find((x) => String(x.tmdb) === String(ref.id)) || arr[0];
-    if (!it || !it.image_url) return null;
-    const url = it.image_url.replace("/w185/", "/w500/"); // resolução maior
-    localStorage.setItem("poster_" + ref.id, url);
-    return (posterCache[ref.id] = url);
-  } catch (e) { console.warn("[poster]", e); return null; }
+// Pôster salvo em visitas anteriores (localStorage "poster_<id>"), se houver.
+function cachedPoster(title) {
+  const id = tmdbOf(title);
+  try { return id ? localStorage.getItem("poster_" + id) : null; } catch { return null; }
 }
-
-// Injeta o pôster no card (mantém a inicial até chegar).
-async function loadPosterByTmdb(card, ref) {
-  const url = await fetchPoster(ref);
-  if (!url || !card.isConnected) return;
-  const img = el("img");
-  img.loading = "lazy"; img.alt = ""; img.src = url;
-  img.onerror = () => img.remove();
-  img.onload = () => { const fb = card.querySelector(".fallback"); if (fb) fb.remove(); };
-  card.insertBefore(img, card.firstChild);
+function posterOf(title) {
+  const meta = catalogByTitle.get(title);
+  if (meta && meta.poster) return meta.poster;
+  return cachedPoster(title);
 }
-function loadPoster(card, title) { return loadPosterByTmdb(card, seriesRef(title)); }
 
 // ── Componente card ────────────────────────────────────
 function makeCard(coverSrc, label, badge, onClick) {
@@ -183,28 +174,34 @@ function goTitles() {
   renderHome();
 }
 
-// Home = favoritos do usuário; se não tiver nenhum, os títulos do JSON.
+// Todos os títulos do catálogo/lista, em ordem alfabética.
+function allItems() {
+  if (CATALOG.length) {
+    return CATALOG.slice()
+      .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"))
+      .map((t) => ({ name: t.name, tmdb: t.tmdb, poster: t.poster }));
+  }
+  return Object.keys(DATA)
+    .sort((a, b) => a.localeCompare(b, "pt-BR"))
+    .map((name) => ({ name, tmdb: tmdbOf(name) }));
+}
+
+// Home = favoritos do usuário (que existem no catálogo); se não tiver, a lista toda.
 function renderHome() {
-  const favs = loadFavs();
-  homeItems = favs.length
-    ? favs
-    : Object.keys(DATA).map((name) => ({ name, tmdb: tmdbOf(name) }));
+  const favs = loadFavs().filter((f) => hasTitle(f.name));
+  homeItems = favs.length ? favs : allItems();
   drawHome();
 }
 
-// Desenha a home: alfabeto + (sua lista) OU (busca no catálogo pela letra).
+// Desenha a home: alfabeto + (sua lista) OU (títulos da lista com a letra).
 function drawHome() {
   const wrap = el("div", "home");
   if (CONFIG.search) wrap.appendChild(buildAlphabet());
-  const body = el("div", "home-body");
-  wrap.appendChild(body);
+  const items = activeLetter
+    ? allItems().filter((it) => firstLetter(it.name) === activeLetter)
+    : homeItems;
+  wrap.appendChild(buildTitleGrid(items, !activeLetter && !loadFavs().length));
   showView(wrap);
-  if (activeLetter) {
-    body.appendChild(msgEl("Buscando…"));
-    letterSearch(activeLetter, body);   // busca no site títulos que começam com a letra
-  } else {
-    body.appendChild(buildTitleGrid(homeItems, !loadFavs().length));  // sua lista
-  }
 }
 
 // Primeira letra do título (sem acento); não-letra vira "#".
@@ -213,9 +210,10 @@ function firstLetter(name) {
   return /[a-z]/.test(c) ? c.toUpperCase() : "#";
 }
 
-// Barra A-Z abaixo da busca. Cada letra busca no catálogo do site.
+// Barra A-Z abaixo da busca; letra sem títulos na lista fica desabilitada.
 function buildAlphabet() {
   const bar = el("div", "alpha");
+  const avail = new Set(allItems().map((it) => firstLetter(it.name)));
   const all = el("button", "alpha-btn alpha-all" + (activeLetter ? "" : " active"));
   all.textContent = "Todos";
   all.addEventListener("click", () => { activeLetter = null; drawHome(); });
@@ -223,25 +221,24 @@ function buildAlphabet() {
   for (const L of "ABCDEFGHIJKLMNOPQRSTUVWXYZ#") {
     const b = el("button", "alpha-btn");
     b.textContent = L;
+    if (!avail.has(L)) { b.disabled = true; bar.appendChild(b); continue; }
     if (activeLetter === L) b.classList.add("active");
-    b.addEventListener("click", () => { activeLetter = L; drawHome(); });
+    b.addEventListener("click", () => { activeLetter = activeLetter === L ? null : L; drawHome(); });
     bar.appendChild(b);
   }
   return bar;
 }
 
-// Monta a grade de cards a partir de uma lista { name, tmdb, post_id, poster }.
+// Monta a grade de cards a partir de uma lista { name, tmdb, poster }.
 function buildTitleGrid(items, isDefaults) {
   const grid = el("div", "grid");
   if (!items.length) { grid.appendChild(msgEl("Nada por aqui.")); return grid; }
   for (const it of items) {
     const prog = progress[it.name];
     const last = prog && Object.keys(prog).length ? Object.keys(prog).slice(-1)[0] : null;
-    const cover = it.poster || (CONFIG.autoCovers ? null : titleCover(it.name));
+    const cover = it.poster || (CONFIG.autoCovers ? posterOf(it.name) : titleCover(it.name));
     const card = makeCard(cover, it.name, last ? "▸ " + last : null, () => openTitle(it));
     card.dataset.q = slug(it.name);
-    if (!it.poster && CONFIG.autoCovers && it.tmdb)
-      loadPosterByTmdb(card, { id: it.tmdb, origin: SITE });
     if (CONFIG.favKey) addStar(card, it, isDefaults);
     grid.appendChild(card);
   }
@@ -263,112 +260,24 @@ function addStar(card, item, rerenderOnRemove) {
   upd();
   star.addEventListener("click", (e) => {
     e.stopPropagation();
-    toggleFav({ name: item.name, tmdb: item.tmdb, post_id: item.post_id, poster: item.poster, audios: item.audios });
+    toggleFav({ name: item.name, tmdb: item.tmdb, poster: item.poster });
     upd();
   });
   card.appendChild(star);
 }
 
-// Busca dinâmica no catálogo do site (debounce); vazio volta pra home.
+// Busca por texto na lista salva (local, instantânea); vazio volta pra home.
 function setupHeaderSearch() {
   const input = $("#headerSearch");
   if (!input) return;
   input.value = "";
-  let timer;
   input.oninput = () => {
-    clearTimeout(timer);
     activeLetter = null;   // busca por texto zera o filtro de letra
-    const q = input.value.trim();
+    const q = slug(input.value.trim());
     if (!q) return renderHome();
-    timer = setTimeout(() => runSearch(q), 300);
+    const found = allItems().filter((it) => slug(it.name).includes(q));
+    showView(found.length ? buildTitleGrid(found) : msgEl("Nada encontrado na lista."));
   };
-}
-// Anime? consulta a lista local de ids TMDB (window.ANIME_IDS, do superflixapi).
-// Dublado usa o id base (sem o último dígito). Instantâneo, sem chamada externa.
-let ANIME_SET = null;
-function isAnimeId(item) {
-  if (!ANIME_SET) ANIME_SET = new Set((window.ANIME_IDS || []).map(String));
-  const dub = /dublado/i.test(item.rawtitle || item.name || "");
-  const id = dub ? String(item.tmdb).slice(0, -1) : String(item.tmdb);
-  return ANIME_SET.has(id);
-}
-function matchesCat(item) {
-  if (!CONFIG.cat) return true;
-  return CONFIG.cat === "anime" ? isAnimeId(item) : !isAnimeId(item);
-}
-
-function mapSearchItem(x) {
-  return {
-    name: cleanName(x.title),
-    rawtitle: x.title,
-    tmdb: String(x.tmdb),
-    post_id: x.post_id,
-    is_movie: x.is_movie === "1" || x.is_movie === 1,
-    poster: (x.image_url || "").replace("/w185/", "/w500/"),
-  };
-}
-
-// Agrupa Legendado + Dublado do mesmo título (dub id = id base + "1").
-function groupDubLeg(items) {
-  const groups = {};
-  for (const it of items) {
-    const isDub = /dublado/i.test(it.rawtitle);
-    const base = isDub ? it.tmdb.slice(0, -1) : it.tmdb;
-    const g = groups[base] || (groups[base] = { leg: null, dub: null });
-    if (isDub) g.dub = it; else g.leg = it;
-  }
-  return Object.values(groups).map((g) => {
-    const p = g.leg || g.dub;   // card usa o Legendado quando existir
-    const audios = {};
-    if (g.leg) audios.Legendado = g.leg.tmdb;
-    if (g.dub) audios.Dublado = g.dub.tmdb;
-    return {
-      name: cleanName(p.rawtitle).replace(/\s*dublado\s*$/i, ""),
-      tmdb: p.tmdb, post_id: p.post_id, poster: p.poster, audios,
-    };
-  });
-}
-
-async function runSearch(q) {
-  showView(msgEl("Buscando…"));
-  try {
-    const arr = await fetchJson(`${SITE}/search.php?term=${encodeURIComponent(q)}`);
-    const grouped = groupDubLeg(arr.map(mapSearchItem).filter(matchesCat));
-    showView(grouped.length ? buildTitleGrid(grouped) : msgEl("Nada encontrado."));
-  } catch (e) {
-    console.error("[busca]", e);
-    showView(msgEl("Erro na busca. Tente de novo."));
-  }
-}
-
-// Busca no catálogo os títulos que COMEÇAM com a letra (+ filtro de categoria).
-// "#" = começa com número/símbolo: consulta os dígitos 0-9 e junta.
-async function letterSearch(letter, container) {
-  try {
-    let arr;
-    if (letter === "#") {
-      const parts = await Promise.all(
-        "0123456789".split("").map((t) => fetchJson(`${SITE}/search.php?term=${t}`).catch(() => []))
-      );
-      const seen = new Set();
-      arr = [];
-      for (const part of parts) for (const x of part) {
-        if (!seen.has(x.tmdb)) { seen.add(x.tmdb); arr.push(x); }
-      }
-    } else {
-      arr = await fetchJson(`${SITE}/search.php?term=${letter.toLowerCase()}`);
-    }
-    const items = arr.map(mapSearchItem)
-      .filter((it) => firstLetter(it.name) === letter)
-      .filter(matchesCat);
-    const grouped = groupDubLeg(items);
-    container.innerHTML = "";
-    container.appendChild(grouped.length ? buildTitleGrid(grouped) : msgEl("Nada encontrado."));
-  } catch (e) {
-    console.error("[letra]", e);
-    container.innerHTML = "";
-    container.appendChild(msgEl("Erro na busca. Tente de novo."));
-  }
 }
 
 function goSeasons(title) {
@@ -379,9 +288,9 @@ function goSeasons(title) {
   for (const season of Object.keys(seasons)) {
     const ep = progress[title]?.[season]?.episodio;
     // MLP usa a arte tN.png; animes reaproveitam o pôster da série em cada temporada.
-    const card = makeCard(CONFIG.seasonCovers ? seasonCover(season) : null,
-                          season, ep ? "▸ ep." + ep : null, () => goEpisodes(title, season));
-    if (!CONFIG.seasonCovers && CONFIG.autoCovers) loadPoster(card, title);
+    const cover = CONFIG.seasonCovers ? seasonCover(season)
+                : CONFIG.autoCovers ? posterOf(title) : null;
+    const card = makeCard(cover, season, ep ? "▸ ep." + ep : null, () => goEpisodes(title, season));
     grid.appendChild(card);
   }
   showView(grid);
@@ -390,10 +299,26 @@ function goSeasons(title) {
 function goEpisodes(title, season) {
   state.season = season;
   setHeader(season.toUpperCase(), true);
-  const eps = Object.entries(seasonsOf(title)[season]); // [ [name, url], ... ]
+  const eps = Object.entries(seasonsOf(title)?.[season] || {}); // [ [name, url], ... ]
   const lastEp = progress[title]?.[season]?.episodio;
 
   const list = el("div", "ep-list");
+  // Legendado/Dublado escolhido aqui (vale também para os links embutidos).
+  const labels = audioLabelsOf(title);
+  if (eps.length && labels.length > 1) {
+    const box = el("div", "audio-sel ep-audio");
+    const catalogAudio = !!episodeCache[title];
+    const legacy = window.PONYFLIX_AUDIOS && window.PONYFLIX_AUDIOS[title];
+    const cur = catalogAudio ? audioPref(title) : audioPref(title, eps);
+    for (const label of labels) {
+      const val = catalogAudio ? label : (legacy ? legacy[label] : label);
+      const b = el("button", "audio-btn" + (String(val) === String(cur) ? " active" : ""));
+      b.textContent = label;
+      b.addEventListener("click", () => { setAudioPref(title, val); goEpisodes(title, season); });
+      box.appendChild(b);
+    }
+    list.appendChild(box);
+  }
   eps.forEach(([name, url], idx) => {
     const num = idx + 1;
     const isCurrent = lastEp === num;
@@ -407,7 +332,8 @@ function goEpisodes(title, season) {
     const bar = el("div", "ep-bar"); const fill = el("i");
     fill.style.width = isCurrent ? "100%" : "0";
     bar.appendChild(fill); info.appendChild(bar);
-    const play = el("div", "ep-play"); play.textContent = isCurrent ? "▶ Continuar" : "▶";
+    const play = el("div", "ep-play");
+    play.textContent = (isCurrent ? "▶ Continuar" : "▶") + (isEmbed(url) ? "" : " ↗");
 
     row.append(n, info, play);
     list.appendChild(row);
@@ -415,13 +341,62 @@ function goEpisodes(title, season) {
   showView(list);
 }
 
+// ── Episódios externos (sites que não deixam ser embutidos) ──
+// pony.tube (/embed/) toca no player; animes/séries abrem no player do site de origem.
+function isEmbed(url) {
+  return /\/embed\//.test(url)
+      || /^https?:\/\/streamable\.com\/e\//.test(url)
+      || /^https?:\/\/ok\.ru\/videoembed\//.test(url)
+      || /^https?:\/\/[^/]+\/e\/\?/.test(url);
+}
+function audioPref(title, eps) {
+  const labels = audioLabelsOf(title);
+  if (episodeCache[title]) {
+    let saved = null;
+    try { saved = localStorage.getItem("audio_" + title); } catch {}
+    if (saved && labels.includes(saved)) return saved;
+    return labels[0] || null;
+  }
+  try { const v = localStorage.getItem("audio_" + title); if (v) return v; } catch {}
+  if (!eps) {
+    const legacy = window.PONYFLIX_AUDIOS && window.PONYFLIX_AUDIOS[title];
+    return legacy ? legacy[labels[0]] : null;
+  }
+  const m = eps[0] && eps[0][1].match(/\/video\/(\d+)\//);   // padrão = id da URL (legendado)
+  return m ? m[1] : null;
+}
+function setAudioPref(title, id) { try { localStorage.setItem("audio_" + title, String(id)); } catch {} }
+
+function openExternal(title, season, eps, idx) {
+  let url = eps[idx][1];
+  if (!episodeCache[title]) {
+    const id = audioPref(title, eps);
+    if (id) url = url.replace(/(\/video\/)\d+(\/)/, `$1${id}$2`);
+  }
+  // O site de origem não permite iframe: abre a página do episódio lá.
+  // No app Android (WebView) a navegação fica dentro do app; no PC abre nova aba.
+  markWatched(title, season, idx + 1);
+  if (/\bwv\b/.test(navigator.userAgent)) {
+    location.href = url;               // app Android (WebView): abre lá; VOLTAR retorna
+  } else {
+    window.open(url, "_blank", "noopener");
+    goEpisodes(title, season);         // reflete o progresso
+  }
+}
+
 // ── Player ─────────────────────────────────────────────
 function openPlayer(title, season, eps, idx) {
-  const audios = (window.PONYFLIX_AUDIOS && window.PONYFLIX_AUDIOS[title]) || dynAudios[title] || null;
-  playerCtx = { title, season, eps, idx, audios, audioId: null };
-  // áudio padrão = o id que já está na URL do episódio (o base/legendado)
-  const m = eps[0] && eps[0][1].match(/\/video\/(\d+)\//);
-  playerCtx.audioId = m ? m[1] : null;
+  if (!isEmbed(eps[idx][1])) return openExternal(title, season, eps, idx);
+  const labels = audioLabelsOf(title);
+  const catalogAudio = !!episodeCache[title];
+  playerCtx = { title, season, eps, idx, labels, catalogAudio, audioLabel: null, audioId: null };
+  if (catalogAudio) {
+    playerCtx.audioLabel = audioPref(title);
+  } else {
+    // áudio padrão = o id que já está na URL do episódio (o base/legendado)
+    const m = eps[0] && eps[0][1].match(/\/video\/(\d+)\//);
+    playerCtx.audioId = m ? m[1] : null;
+  }
   buildAudioSelector();
   loadEp(idx);
   $("#player").classList.remove("hidden");
@@ -430,24 +405,38 @@ function openPlayer(title, season, eps, idx) {
 // URL do episódio já com o áudio (dub/leg) selecionado aplicado.
 function epUrl(idx) {
   let u = playerCtx.eps[idx][1];
-  if (playerCtx.audioId) u = u.replace(/(\/video\/)\d+(\/)/, `$1${playerCtx.audioId}$2`);
+  if (!playerCtx.catalogAudio && playerCtx.audioId) u = u.replace(/(\/video\/)\d+(\/)/, `$1${playerCtx.audioId}$2`);
   return u;
 }
 
 // Botões Legendado/Dublado no topo do player (só quando há 2+ versões).
 function buildAudioSelector() {
   const box = $("#audioSel"); box.innerHTML = "";
-  const audios = playerCtx.audios;
-  if (!audios || Object.keys(audios).length < 2) return;   // só mostra se houver dub
-  for (const [label, id] of Object.entries(audios)) {
-    const b = el("button", "audio-btn");
+  const labels = playerCtx.labels || [];
+  if (labels.length < 2) return;   // só mostra se houver dub
+  const catalogAudio = playerCtx.catalogAudio;
+  const legacy = window.PONYFLIX_AUDIOS && window.PONYFLIX_AUDIOS[playerCtx.title];
+  for (const label of labels) {
+    const val = catalogAudio ? label : (legacy ? legacy[label] : label);
+    const active = catalogAudio ? label === playerCtx.audioLabel : String(val) === String(playerCtx.audioId);
+    const b = el("button", "audio-btn" + (active ? " active" : ""));
     b.textContent = label;
-    if (String(id) === String(playerCtx.audioId)) b.classList.add("active");
     b.addEventListener("click", () => {
-      if (String(id) === String(playerCtx.audioId)) return;
-      playerCtx.audioId = String(id);
-      buildAudioSelector();       // re-destaca o ativo
-      loadEp(playerCtx.idx);      // recarrega no mesmo episódio
+      if (catalogAudio) {
+        if (label === playerCtx.audioLabel) return;
+        setAudioPref(playerCtx.title, label);
+        const seasons = episodeCache[playerCtx.title][label] || {};
+        playerCtx.audioLabel = label;
+        playerCtx.eps = Object.entries(seasons[playerCtx.season] || {});
+        playerCtx.idx = Math.max(0, Math.min(playerCtx.idx, playerCtx.eps.length - 1));
+        buildAudioSelector();       // re-destaca o ativo
+        loadEp(playerCtx.idx);      // recarrega no mesmo episódio
+      } else {
+        if (String(val) === String(playerCtx.audioId)) return;
+        playerCtx.audioId = String(val);
+        buildAudioSelector();
+        loadEp(playerCtx.idx);
+      }
     });
     box.appendChild(b);
   }
@@ -585,8 +574,15 @@ window.__ponyBack = function () {
 // ── Boot ───────────────────────────────────────────────
 async function boot() {
   try {
-    // Preferência: dados embutidos (episodios.js) — funciona ate via file://
-    if (window.PONYFLIX_DATA) {
+    if (CONFIG.catalog) {
+      const res = await fetch(CONFIG.catalog);
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const cat = await res.json();
+      const titles = (cat.titles || []).filter((t) => !CONFIG.cat || (CONFIG.cat === "anime" ? t.anime : !t.anime));
+      CATALOG = titles;
+      catalogByTitle = new Map(titles.map((t) => [t.name, t]));
+    } else if (window.PONYFLIX_DATA) {
+      // Preferência: dados embutidos (episodios.js) — funciona ate via file://
       DATA = window.PONYFLIX_DATA;
     } else {
       const res = await fetch("episodios.json");
