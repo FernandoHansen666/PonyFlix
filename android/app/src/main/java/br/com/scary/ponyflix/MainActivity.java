@@ -114,7 +114,7 @@ public class MainActivity extends Activity {
         prevBtn = overlayBtn("◀  Anterior");
         prevBtn.setOnClickListener(b -> goStep(-1));
         playBtn = overlayBtn("⏯  Play/Pausa");
-        playBtn.setOnClickListener(b -> { js("window.__pony.toggle()", v -> showInfo(v, null)); scheduleOverlayHide(); });
+        playBtn.setOnClickListener(b -> { playPause(); scheduleOverlayHide(); });
         nextBtn = overlayBtn("Próximo  ▶");
         nextBtn.setOnClickListener(b -> goStep(1));
 
@@ -478,8 +478,7 @@ public class MainActivity extends Activity {
     private void showOverlay() {
         overlayShown = true;
         updateBackBtn();
-        // Com vídeo controlável, já seleciona o Play/Pausa; senão, o Voltar.
-        (playBtn.getVisibility() == View.VISIBLE ? playBtn : backBtn).requestFocus();
+        playBtn.requestFocus();
         scheduleOverlayHide();
     }
 
@@ -509,8 +508,18 @@ public class MainActivity extends Activity {
         }
     }
 
+    // Play/Pausa: com <video> controlável usa o __pony; senão toca no meio da tela.
+    private void playPause() {
+        if (player) { js("window.__pony.toggle()", v -> showInfo(v, null)); return; }
+        View root = getWindow().getDecorView();
+        hideOverlay();
+        tap(root.getWidth() / 2f, root.getHeight() / 2f);
+    }
+
     // Próximo (+1) / anterior (-1): volta pro PonyFlix, que abre o episódio.
+    // Sem anterior/próximo, só volta pra lista.
     private void goStep(int step) {
+        if (step < 0 ? !hasPrev : !hasNext) { backToApp(); return; }
         pendingStep = step;
         backToApp();
     }
@@ -568,9 +577,9 @@ public class MainActivity extends Activity {
         boolean show = isExternal() && customView == null && (!remote || overlayShown);
         if (!show && overlayFocused()) web.requestFocus();
         backBtn.setVisibility(show ? View.VISIBLE : View.GONE);
-        prevBtn.setVisibility(show && hasPrev ? View.VISIBLE : View.GONE);
-        playBtn.setVisibility(show && remote && player ? View.VISIBLE : View.GONE);
-        nextBtn.setVisibility(show && hasNext ? View.VISIBLE : View.GONE);
+        prevBtn.setVisibility(show ? View.VISIBLE : View.GONE);
+        playBtn.setVisibility(show ? View.VISIBLE : View.GONE);
+        nextBtn.setVisibility(show ? View.VISIBLE : View.GONE);
     }
 
     // De volta ao PonyFlix: pede pro app web abrir o próximo/anterior. Se a página
@@ -614,6 +623,14 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void setHasPrev(boolean v) { hasPrev = v; }
         // O player do PonyFlix mostra o botão Play/Pausa só no controle remoto.
         @JavascriptInterface public boolean isRemote() { return remote; }
+        // Toque de verdade em (x, y) da WebView, em pixels da tela (clicar no embed).
+        @JavascriptInterface public void tapAt(float x, float y) {
+            ui.post(() -> {
+                int[] loc = new int[2];
+                web.getLocationOnScreen(loc);
+                tap(loc[0] + x, loc[1] + y);
+            });
+        }
         @JavascriptInterface public void setPlayer(boolean v) {
             player = v;
             if (v) ui.post(MainActivity.this::onPlayerReady);

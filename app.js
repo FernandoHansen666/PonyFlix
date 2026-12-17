@@ -531,6 +531,13 @@ function ptCall(method, params) {
   });
 }
 async function togglePlay() {
+  // No app: clique de verdade no meio do vídeo (como o cursor faz).
+  if (window.PonyApp && window.PonyApp.tapAt) {
+    const r = $("#videoFrame").getBoundingClientRect(), d = devicePixelRatio || 1;
+    window.PonyApp.tapAt((r.left + r.width / 2) * d, (r.top + r.height / 2) * d);
+    setTimeout(() => $("#playPause").focus(), 400);   // controle continua no botão
+    return;
+  }
   const playing = await ptCall("isPlaying");
   ptCall(playing ? "pause" : "play");
 }
