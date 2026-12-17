@@ -76,7 +76,11 @@ function loadScript(src) {
 let CAT_COUNTS = {};              // { "A": 121, ... } letras com títulos nesta categoria
 let FEATURED = [];                // títulos da tela inicial (data/cat/featured.js)
 const letterLoads = {};
-function letterFile(L) { return `data/cat/${L === "#" ? "num" : L}.js`; }
+// Mesma pasta do índice: data/cat/ (séries/animes) ou data/filmes/.
+function letterFile(L) {
+  const dir = (CONFIG.catalog || "data/cat/index.js").replace(/[^/]*$/, "");
+  return `${dir}${L === "#" ? "num" : L}.js`;
+}
 function inCategory(t) { return !CONFIG.cat || (CONFIG.cat === "anime" ? t.anime : !t.anime); }
 function ensureLetter(L) {
   return letterLoads[L] || (letterLoads[L] = loadScript(letterFile(L)).then(() => {
@@ -100,7 +104,46 @@ function seasonsOf(title) {
   return DATA[title];
 }
 
+// ── EmbedMovies (myembed.biz) ──
+// Séries/animes/doramas que existem no EmbedMovies tocam pelo player dele (iframe);
+// o resto continua no meusdoramas. data/em/sNN.js = { tmdb: temporadas } (tmdb % 32).
+const EM_BUCKETS = 32;
+async function inEmbedMovies(tmdb) {
+  if (!/^\d+$/.test(String(tmdb || ""))) return false;
+  const b = "s" + String(Number(tmdb) % EM_BUCKETS).padStart(2, "0");
+  try { await loadScript(`data/em/${b}.js`); } catch (e) { console.warn("[embedmovies]", e); return false; }
+  return !!((window.PONYFLIX_EM || {})[b] || {})[String(tmdb)];
+}
+// Troca os links do meusdoramas (/#/video/<id>/<temp>/<ep>/) pelos do myembed.
+// O player do myembed tem a própria escolha de áudio: fica só a versão com mais episódios.
+function toEmbedMovies(data, tmdb) {
+  const count = (seasons) => Object.values(seasons).reduce((n, s) => n + Object.keys(s).length, 0);
+  const label = Object.keys(data).sort((a, b) => count(data[b]) - count(data[a]))[0];
+  const out = {};
+  for (const [season, eps] of Object.entries(data[label] || {})) {
+    out[season] = {};
+    for (const [name, url] of Object.entries(eps)) {
+      const m = String(url).match(/\/video\/\d+\/(\d+)\/(\d+)/);
+      out[season][name] = m ? `https://myembed.biz/serie/${tmdb}/${m[1]}/${m[2]}` : url;
+    }
+  }
+  return { [label]: out };
+}
+
+// Filmes (filmes.html): o card toca direto no player, sem temporadas.
+async function openMovie(item) {
+  let meta = catalogByTitle.get(item.name);
+  if (!meta) {
+    try { await ensureLetter(firstLetter(item.name)); } catch (e) { console.error("[filmes]", e); }
+    meta = catalogByTitle.get(item.name);
+  }
+  if (!meta || !meta.embed) { showView(msgEl("Filme indisponível.")); return; }
+  state.title = item.name; state.season = null;
+  openPlayer(item.name, "Filme", [[item.name, meta.embed]], 0);
+}
+
 async function openTitle(item) {
+  if (CONFIG.movies) return openMovie(item);
   if (CONFIG.catalog) {
     let meta = catalogByTitle.get(item.name);
     if (!episodeCache[item.name]) {
@@ -112,7 +155,7 @@ async function openTitle(item) {
         const chunk = (window.PONYFLIX_EP || {})[meta.file] || {};
         const data = chunk[meta.key];
         if (!data) throw new Error("título sem episódios");
-        episodeCache[meta.name] = data;
+        episodeCache[meta.name] = (await inEmbedMovies(meta.tmdb)) ? toEmbedMovies(data, meta.tmdb) : data;
       } catch (e) {
         console.error("[episodios]", e);
         showView(msgEl("Erro ao carregar episódios."));
@@ -457,7 +500,8 @@ function goEpisodes(title, season) {
 // ── Episódios externos (sites que não deixam ser embutidos) ──
 // pony.tube (/embed/) toca no player; animes/séries abrem no player do site de origem.
 function isEmbed(url) {
-  return /\/embed\//.test(url)
+  return /^https?:\/\/myembed\.biz\//.test(url)
+      || /\/embed\//.test(url)
       || /^https?:\/\/streamable\.com\/e\//.test(url)
       || /^https?:\/\/ok\.ru\/videoembed\//.test(url)
       || /^https?:\/\/[^/]+\/e\/\?/.test(url);
@@ -592,12 +636,20 @@ function loadEp(idx) {
     castLoadCurrent();
   } else {
     $("#castPanel").classList.add("hidden");
-    $("#videoFrame").src = epUrl(idx);
+    setFrame(epUrl(idx));
   }
+}
+// O myembed é feito pra ser embutido em sites (envia a origem, como manda a
+// documentação dele); os outros players seguem sem referer.
+function setFrame(url) {
+  const f = $("#videoFrame");
+  f.referrerPolicy = /^https?:\/\/myembed\.biz\//.test(url) ? "strict-origin-when-cross-origin" : "no-referrer";
+  f.src = url;
 }
 function closePlayer() {
   $("#player").classList.add("hidden");
   $("#videoFrame").src = "";  // para o vídeo (a TV, se estiver transmitindo, segue)
+  if (CONFIG.movies) { state.title = null; playerCtx = null; return; }  // filmes: fica na grade
   if (playerCtx) goEpisodes(playerCtx.title, playerCtx.season); // reflete progresso
   playerCtx = null;
 }
@@ -626,7 +678,7 @@ window.__onGCastApiAvailable = function (available) {
       } else if (e.sessionState === S.SESSION_ENDED) {
         // Voltou pro celular/PC: retoma o iframe do episódio atual
         $("#castPanel").classList.add("hidden");
-        if (playerCtx) $("#videoFrame").src = epUrl(playerCtx.idx);
+        if (playerCtx) setFrame(epUrl(playerCtx.idx));
       }
     }
   );
