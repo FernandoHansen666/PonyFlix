@@ -85,7 +85,11 @@ gradle assembleDebug     # copia para apk/PonyFlix-v<versão>.apk na raiz
 ```
 
 Suba `versionCode`/`versionName` em `android/app/build.gradle` a cada versão nova.
-O workflow **Build APK** (GitHub Actions) também gera o APK a cada mudança em `android/`.
+
+**Atualização automática:** a cada push em `android/`, o workflow **Build APK** gera o
+APK e publica a Release `v<versão>` (assinada com a chave do secret
+`DEBUG_KEYSTORE_BASE64`, a mesma dos APKs instalados). Ao abrir, o app confere a
+última Release e, se for mais nova, oferece atualizar: baixa e abre o instalador.
 
 ---
 

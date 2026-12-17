@@ -50,6 +50,7 @@ public class MainActivity extends Activity {
     private Button nextBtn;                  // "Próximo" flutuante sobre o site externo
     private TextView osd;                    // aviso na tela: tempo, play/pause, dicas
     private CursorView cursor;               // cursor de mouse (controle remoto, site externo)
+    private Updater updater;                 // atualização pelas Releases do GitHub
     private final Handler ui = new Handler(Looper.getMainLooper());
     private volatile boolean hasNext;        // o app web avisa se há próximo episódio
     private volatile boolean player;         // a página do episódio tem <video> controlável
@@ -142,8 +143,13 @@ public class MainActivity extends Activity {
         cursor.setVisibility(View.GONE);
         ((FrameLayout) getWindow().getDecorView()).addView(cursor, new FrameLayout.LayoutParams(dp(24), dp(34)));
 
-        if (savedInstanceState != null) web.restoreState(savedInstanceState);
-        else web.loadUrl(SITE);
+        updater = new Updater(this, this::showOsd);
+        if (savedInstanceState != null) {
+            web.restoreState(savedInstanceState);
+        } else {
+            web.loadUrl(SITE);
+            updater.check();                          // só ao abrir o app
+        }
     }
 
     private void immersive() {
@@ -585,7 +591,12 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onPause()  { super.onPause();  web.onPause(); }
-    @Override protected void onResume() { super.onResume(); web.onResume(); immersive(); }
+    @Override protected void onResume() {
+        super.onResume();
+        web.onResume();
+        immersive();
+        updater.resume();                             // voltou da permissão de instalar
+    }
 
     @Override protected void onDestroy() {
         ui.removeCallbacksAndMessages(null);
