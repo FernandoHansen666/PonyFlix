@@ -34,10 +34,12 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.net.URLEncoder;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
@@ -55,6 +57,7 @@ public class MainActivity extends Activity {
     private CursorView cursor;               // cursor de mouse (controle remoto, site externo)
     private boolean cursorPlaced;            // já foi mostrado: mantém a posição
     private Updater updater;                 // atualização pelas Releases do GitHub
+    private Connect connect;                 // controlar/ser controlado por outro app no Wi-Fi
     private final Handler ui = new Handler(Looper.getMainLooper());
     private volatile boolean hasNext;        // o app web avisa se há próximo episódio
     private volatile boolean hasPrev;        // ... e se há anterior
@@ -162,6 +165,16 @@ public class MainActivity extends Activity {
         ((FrameLayout) getWindow().getDecorView()).addView(cursor, new FrameLayout.LayoutParams(dp(24), dp(34)));
 
         updater = new Updater(this, this::showOsd);
+        connect = new Connect(this, new Connect.Listener() {
+            @Override public void onDevices(JSONArray names) {
+                if (web != null) web.evaluateJavascript("window.__ponyDevices && window.__ponyDevices(" + names + ")", null);
+            }
+            @Override public void onCommand(JSONObject cmd) { onRemoteCommand(cmd); }
+            @Override public void onSendResult(boolean ok, String target) {
+                if (web != null) web.evaluateJavascript("window.__ponySent && window.__ponySent(" + ok + ", " + JSONObject.quote(target) + ")", null);
+            }
+        });
+        connect.start();
         if (savedInstanceState != null) {
             web.restoreState(savedInstanceState);
         } else {
@@ -617,12 +630,44 @@ public class MainActivity extends Activity {
         return d;
     }
 
+    // ── Connect: outro app PonyFlix da mesma rede manda comandos pra este ──
+    private void onRemoteCommand(JSONObject cmd) {
+        String t = cmd.optString("t");
+        hideCursor();
+        if ("open".equals(t)) {
+            // Abre a página do PonyFlix com ?pony=<comando>; o app web abre o episódio.
+            if (customView != null) chrome.onHideCustomView();
+            hideOverlay();
+            String page = cmd.optString("page", "/");
+            if (!page.startsWith("/")) page = "/" + page;
+            try {
+                web.loadUrl(SITE + page + "?pony=" + URLEncoder.encode(cmd.toString(), "UTF-8"));
+            } catch (Exception ignored) { }
+            showOsd("📱 Abrindo episódio enviado pelo celular…");
+            return;
+        }
+        if (isExternal()) {
+            if ("toggle".equals(t)) playPause();
+            else if ("next".equals(t)) goStep(1);
+            else if ("prev".equals(t)) goStep(-1);
+        } else {
+            web.evaluateJavascript("window.__ponyRemote && window.__ponyRemote(" + JSONObject.quote(t) + ")", null);
+        }
+    }
+
     // Chamado pela página (window.PonyApp). Roda fora da thread de UI.
     private class Bridge {
         @JavascriptInterface public void setHasNext(boolean v) { hasNext = v; }
         @JavascriptInterface public void setHasPrev(boolean v) { hasPrev = v; }
         // O player do PonyFlix mostra o botão Play/Pausa só no controle remoto.
         @JavascriptInterface public boolean isRemote() { return remote; }
+        // Connect: procurar aparelhos, escolher um, mandar comando, desconectar.
+        @JavascriptInterface public void connectScan() { ui.post(connect::scan); }
+        @JavascriptInterface public void connectStop() { ui.post(connect::stopScan); }
+        @JavascriptInterface public boolean connectTo(String name) { return connect.choose(name); }
+        @JavascriptInterface public String connectTarget() { return connect.target(); }
+        @JavascriptInterface public void connectSend(String json) { connect.send(json); }
+        @JavascriptInterface public void connectOff() { connect.disconnect(); }
         // Toque de verdade em (x, y) da WebView, em pixels da tela (clicar no embed).
         @JavascriptInterface public void tapAt(float x, float y) {
             ui.post(() -> {
@@ -656,6 +701,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         ui.removeCallbacksAndMessages(null);
+        if (connect != null) connect.stop();
         if (web != null) {
             ((ViewGroup) web.getParent()).removeView(web);
             web.destroy();

@@ -486,7 +486,9 @@ function openNoReferrer(url, target) {
 }
 
 // ── Player ─────────────────────────────────────────────
-function openPlayer(title, season, eps, idx) {
+function openPlayer(title, season, eps, idx, local) {
+  // Connect: com outro aparelho escolhido, o episódio vai tocar lá.
+  if (!local && connectTarget()) return connectOpen(title, season, eps, idx);
   if (!isEmbed(eps[idx][1])) return openExternal(title, season, eps, idx);
   const labels = audioLabelsOf(title);
   playerCtx = { title, season, eps, idx, labels, audioLabel: audioPref(title) };
@@ -698,6 +700,8 @@ function goBack() {
 // Botão VOLTAR do controle no app Android (WebView). Retorna false = já na home,
 // então o app nativo fecha. Qualquer outra coisa navega e retorna true.
 window.__ponyBack = function () {
+  const cm = $("#connectModal");
+  if (cm && !cm.classList.contains("hidden")) { connectClose(); return true; }
   if (!$("#player").classList.contains("hidden")) { closePlayer(); return true; }
   if (state.season !== null) { goSeasons(state.title); return true; }
   if (state.title !== null) { goTitles(); return true; }
@@ -732,7 +736,7 @@ async function boot() {
     return;
   }
   goTitles();
-  const returning = await restoreReturn();
+  const returning = (await remoteOpenFromUrl()) || (await restoreReturn());
   setTimeout(() => {
     const sp = $("#splash");
     sp.style.opacity = "0";
@@ -783,6 +787,8 @@ const dotsTimer = setInterval(() => {
 // ── Navegação por controle (D-pad / teclado) ───────────
 // Foco espacial: as setas movem o foco para o elemento vizinho na direção.
 function navScope() {
+  const cm = $("#connectModal");
+  if (cm && !cm.classList.contains("hidden")) return cm;
   if (!$("#player").classList.contains("hidden")) return $("#player");
   if (!$("#app").classList.contains("hidden")) return $("#app");
   return document.body;
@@ -815,6 +821,142 @@ function spatialNav(dir) {
   if (best) best.focus();
 }
 
+// ── Connect (app Android): controlar outro app PonyFlix do mesmo Wi-Fi ──
+// O app nativo acha os aparelhos (mDNS) e leva os comandos; aqui fica a tela.
+// Quem controla manda {t:"open", page, title, season, idx, audio} e
+// {t:"toggle"|"next"|"prev"}; quem recebe abre a página com ?pony=<comando>.
+function connectAvailable() {
+  try { return !!(window.PonyApp && window.PonyApp.connectScan); } catch { return false; }
+}
+function connectTarget() {
+  try { return (connectAvailable() && window.PonyApp.connectTarget()) || ""; } catch { return ""; }
+}
+function connectSend(cmd) { window.PonyApp.connectSend(JSON.stringify(cmd)); }
+
+function connectOpen(title, season, eps, idx) {
+  markWatched(title, season, idx + 1);
+  connectSend({ t: "open", page: location.pathname, title, season, idx, audio: audioPref(title) });
+  toast(`📺 ${connectTarget()}: ${eps[idx][0]}`);
+}
+
+function toast(text) {
+  let t = $("#toast");
+  if (!t) { t = el("div", "toast"); t.id = "toast"; document.body.appendChild(t); }
+  t.textContent = text;
+  t.classList.add("show");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => t.classList.remove("show"), 3000);
+}
+
+function setupConnect() {
+  if (!connectAvailable()) return;          // só no app; no navegador não aparece
+  const credit = $(".footer .credit");
+  if (credit) {
+    const b = el("button", "footer-link connect-btn");
+    b.id = "connectBtn";
+    b.addEventListener("click", connectOpenModal);
+    credit.before(b);
+  }
+  // Lista de aparelhos
+  const m = el("div", "connect-modal hidden");
+  m.id = "connectModal";
+  m.innerHTML = `<div class="connect-box">
+      <h3>📡 Connect</h3>
+      <p class="connect-msg"></p>
+      <div class="connect-list"></div>
+      <div class="connect-actions">
+        <button class="nav-btn" id="connectOff">Desconectar</button>
+        <button class="nav-btn" id="connectClose">Fechar</button>
+      </div></div>`;
+  document.body.appendChild(m);
+  m.addEventListener("click", (e) => { if (e.target === m) connectClose(); });
+  $("#connectClose").addEventListener("click", connectClose);
+  $("#connectOff").addEventListener("click", () => { window.PonyApp.connectOff(); connectRefresh(); connectClose(); });
+  // Controle do aparelho escolhido
+  const bar = el("div", "connect-bar hidden");
+  bar.id = "connectBar";
+  bar.innerHTML = `<span class="connect-name"></span>
+      <button class="nav-btn" data-t="prev">&#9198;</button>
+      <button class="nav-btn" data-t="toggle">&#9199;</button>
+      <button class="nav-btn" data-t="next">&#9197;</button>`;
+  bar.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => connectSend({ t: b.dataset.t })));
+  document.body.appendChild(bar);
+  connectRefresh();
+}
+function connectRefresh() {
+  const name = connectTarget();
+  const b = $("#connectBtn");
+  if (b) b.textContent = name ? "📺 " + name : "📡 Connect";
+  const bar = $("#connectBar");
+  if (bar) {
+    bar.classList.toggle("hidden", !name);
+    bar.querySelector(".connect-name").textContent = "📺 " + name;
+  }
+}
+function connectOpenModal() {
+  const m = $("#connectModal");
+  m.classList.remove("hidden");
+  $("#connectOff").classList.toggle("hidden", !connectTarget());
+  m.querySelector(".connect-msg").textContent = "Procurando aparelhos com o PonyFlix aberto no mesmo Wi-Fi…";
+  m.querySelector(".connect-list").innerHTML = "";
+  window.PonyApp.connectScan();
+  $("#connectClose").focus();
+}
+function connectClose() {
+  $("#connectModal").classList.add("hidden");
+  try { window.PonyApp.connectStop(); } catch {}
+  $("#connectBtn")?.focus();
+}
+// Chamado pelo app com a lista de nomes achados.
+window.__ponyDevices = function (names) {
+  const m = $("#connectModal");
+  if (!m || m.classList.contains("hidden")) return;
+  const list = m.querySelector(".connect-list");
+  list.innerHTML = "";
+  m.querySelector(".connect-msg").textContent = names.length
+    ? "Escolha onde os episódios vão tocar:"
+    : "Procurando aparelhos com o PonyFlix aberto no mesmo Wi-Fi…";
+  for (const n of names) {
+    const b = el("button", "connect-dev" + (n === connectTarget() ? " active" : ""));
+    b.textContent = "📺 " + n;
+    b.addEventListener("click", () => {
+      if (!window.PonyApp.connectTo(n)) return toast("Não deu pra conectar, tente de novo.");
+      connectRefresh();
+      connectClose();
+      toast(`Conectado: ${n}. Escolha um episódio.`);
+    });
+    list.appendChild(b);
+  }
+  if (names.length && !list.contains(document.activeElement)) list.firstChild.focus();
+};
+// Resultado de cada comando enviado.
+window.__ponySent = function (ok, name) {
+  if (!ok) toast(`Não achei ${name || "o aparelho"} no Wi-Fi. Abra o PonyFlix lá e use o Connect de novo.`);
+};
+// Quem recebe: comandos de play/pausa/próximo/anterior no player daqui.
+window.__ponyRemote = function (t) {
+  if (!playerCtx || $("#player").classList.contains("hidden")) return;
+  if (t === "toggle") togglePlay();
+  else if (t === "next" && playerCtx.idx + 1 < playerCtx.eps.length) loadEp(playerCtx.idx + 1);
+  else if (t === "prev" && playerCtx.idx > 0) loadEp(playerCtx.idx - 1);
+};
+// Quem recebe: a página foi aberta com ?pony=<comando open>.
+async function remoteOpenFromUrl() {
+  const q = new URLSearchParams(location.search).get("pony");
+  if (!q) return false;
+  history.replaceState(null, "", location.pathname);
+  let c = null;
+  try { c = JSON.parse(q); } catch {}
+  if (!c || c.t !== "open" || !c.title) return false;
+  if (c.audio) setAudioPref(c.title, c.audio);
+  await openTitle({ name: c.title });
+  const eps = Object.entries(seasonsOf(c.title)?.[c.season] || {});
+  if (state.title !== c.title || !eps[c.idx]) return false;
+  goEpisodes(c.title, c.season);
+  openPlayer(c.title, c.season, eps, c.idx, true);
+  return true;
+}
+
 // listeners
 $("#backBtn").addEventListener("click", goBack);
 $("#playerBack").addEventListener("click", closePlayer);
@@ -845,7 +987,8 @@ document.addEventListener("keydown", (e) => {
     // Voltar do controle (Escape / Backspace / tecla BACK do Android)
     case "Escape": case "Backspace": case "GoBack": case "BrowserBack":
       e.preventDefault();
-      if (inPlayer) closePlayer(); else goBack();
+      if ($("#connectModal") && !$("#connectModal").classList.contains("hidden")) connectClose();
+      else if (inPlayer) closePlayer(); else goBack();
       break;
   }
 });
@@ -857,4 +1000,5 @@ if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
 }
 
+setupConnect();
 bootReady = boot();

@@ -117,6 +117,48 @@ body {
 .footer-link:hover { filter: brightness(1.12); transform: translateY(-1px); }
 .footer-link:active { transform: translateY(0); }
 
+/* ── Connect (só no app Android) ────────────────────── */
+.footer .connect-btn { margin-left: auto; cursor: pointer; font-family: inherit; }
+.footer .connect-btn + .credit { margin-left: 0; }
+.connect-btn:focus, .connect-dev:focus { outline: 3px solid #fff; outline-offset: 2px; }
+.connect-modal {
+  position: fixed; inset: 0; z-index: 50;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(0,0,0,.7);
+}
+.connect-box {
+  width: min(420px, 92vw); max-height: 85vh; overflow: auto;
+  padding: 20px; border-radius: var(--radius);
+  background: var(--panel); color: var(--text);
+  border: 1px solid var(--card-hl);
+  display: flex; flex-direction: column; gap: 12px;
+}
+.connect-msg { color: var(--sub); font-size: 14px; }
+.connect-list { display: flex; flex-direction: column; gap: 8px; }
+.connect-dev {
+  padding: 12px 14px; border-radius: 10px; text-align: left;
+  background: var(--card); color: var(--text); font: inherit; font-size: 15px;
+  border: 1px solid var(--card-hl); cursor: pointer;
+}
+.connect-dev.active { border-color: var(--accent); }
+.connect-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.connect-bar {
+  position: fixed; right: 10px; bottom: 44px; z-index: 40;
+  display: flex; align-items: center; gap: 6px;
+  padding: 6px 8px 6px 14px; border-radius: 999px;
+  background: var(--panel); color: var(--text); font-size: 13px;
+  border: 1px solid var(--accent); box-shadow: 0 4px 16px rgba(0,0,0,.5);
+}
+.connect-bar .nav-btn { padding: 6px 12px; }
+.toast {
+  position: fixed; left: 50%; bottom: 90px; z-index: 60;
+  transform: translateX(-50%) translateY(20px); opacity: 0; pointer-events: none;
+  max-width: 90vw; padding: 10px 18px; border-radius: 999px;
+  background: rgba(0,0,0,.85); color: #fff; font-size: 14px;
+  transition: opacity .2s, transform .2s;
+}
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
 /* ── Busca (no header) ──────────────────────────────── */
 .header-search {
   flex: 1; min-width: 0;

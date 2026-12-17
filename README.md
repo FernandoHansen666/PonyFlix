@@ -72,13 +72,21 @@ Navegação: **Títulos → Temporadas → Episódios → Player**.
 ## 📱 App Android
 
 `android/` é um app WebView que abre o site. No episódio do site de origem ele mostra
-**◀ Voltar · ◀ Anterior · ⏯ Play/Pausa · Próximo ▶** (Play/Pausa só no controle) e,
+**◀ Voltar · ◀ Anterior · ⏯ Play/Pausa · Próximo ▶** e,
 com controle remoto (TV/projetor), assume as teclas:
 OK = play/pause, ◀▶ = −/+10 s, ▲ ou VOLTAR = botões, ▼ = tempo, ⏮/⏭ ou CH−/CH+ = episódio,
 Opções (ou outra tecla sem função) = cursor de mouse em qualquer tela, inclusive no
 player do MLP (setas movem, OK clica como um toque, VOLTAR esconde).
 No player do PonyFlix (MLP), o vídeo começa sozinho e o botão **⏯ Play/Pausa** já vem selecionado
-(controla o embed do pony.tube pela API dele, `?api=1`).
+(clica no meio do embed, como o cursor; em apps antigos usa a API do pony.tube, `?api=1`).
+
+**📡 Connect** (rodapé, só no app): controla outro app PonyFlix do mesmo Wi-Fi, sem servidor
+de fora. Escolha o aparelho (ex.: o projetor) e os episódios abertos no celular tocam lá; a
+barra ⏮ ⏯ ⏭ controla. Protocolo, para outros clientes (ex.: um app de PC):
+cada app se anuncia por mDNS como `_ponyflix._tcp` (nome = nome do aparelho) e aceita
+conexões TCP na porta anunciada, **uma linha JSON por conexão**, respondendo `ok`:
+`{"t":"open","page":"/series.html","title":"…","season":"…","idx":0,"audio":"Legendado"}`
+ou `{"t":"toggle"}` / `{"t":"next"}` / `{"t":"prev"}`.
 
 Gerar o APK (JDK 17 + Android SDK):
 
