@@ -2,7 +2,7 @@
  * PonyFlix Web — versão leve estática
  * By: ScaryHollow
  *
- * Dados: MLP em episodios.js; animes/séries em data/catalogo.js + data/ep/*.js
+ * Dados: MLP em episodios.js; animes/séries em data/cat/<LETRA>.js + data/ep/*.js
  *   (carregados por <script>, então funciona abrindo o index.html direto / file://)
  *   { "Titulo": { "Temporada N": { "Ep": "url" } } }  — links embed tocam no player, o resto abre no site
  * Capas: assets/covers/<slug>.png (título)  e  assets/tN.png (temporada)
@@ -15,8 +15,7 @@ const el = (tag, cls) => { const e = document.createElement(tag); if (cls) e.cla
 const PROGRESS_KEY = "ponyflix_progress";
 
 let DATA = {};
-let CATALOG = [];
-let catalogByTitle = new Map();
+let catalogByTitle = new Map();   // títulos das letras já carregadas
 const episodeCache = {};
 let progress = loadProgress();
 
@@ -58,7 +57,8 @@ function seasonCover(season) {
 }
 
 // ── Catálogo ───────────────────────────────────────────
-// MLP (episodios.js) usa DATA local; animes/séries usam CATALOG + chunks em data/ep/.
+// MLP (episodios.js) usa DATA local; animes/séries carregam o catálogo por letra
+// (data/cat/<LETRA>.js, só a letra aberta) e os episódios em data/ep/.
 // Nada é buscado no servidor dos vídeos: busca, letras e capas são locais.
 // Carrega um .js de dados uma vez (script tag funciona em http:// e file://).
 const scriptLoads = {};
@@ -71,7 +71,28 @@ function loadScript(src) {
     document.head.appendChild(sc);
   }));
 }
-function hasTitle(title) { return catalogByTitle.has(title) || !!DATA[title]; }
+
+// ── Catálogo por letra ──
+let CAT_COUNTS = {};              // { "A": 121, ... } letras com títulos nesta categoria
+let FEATURED = [];                // títulos da tela inicial (data/cat/featured.js)
+const letterLoads = {};
+function letterFile(L) { return `data/cat/${L === "#" ? "num" : L}.js`; }
+function inCategory(t) { return !CONFIG.cat || (CONFIG.cat === "anime" ? t.anime : !t.anime); }
+function ensureLetter(L) {
+  return letterLoads[L] || (letterLoads[L] = loadScript(letterFile(L)).then(() => {
+    const list = ((window.PONYFLIX_CAT || {})[L] || []).filter(inCategory);
+    for (const t of list) catalogByTitle.set(t.name, t);
+    return list;
+  }).catch((e) => { delete letterLoads[L]; throw e; }));
+}
+const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ#";
+function catalogLetters() { return [...ALPHABET].filter((L) => CAT_COUNTS[L] > 0); }
+// Busca precisa de tudo: carrega todas as letras (só na 1ª busca).
+async function ensureAllLetters() {
+  const lists = await Promise.all(catalogLetters().map(ensureLetter));
+  return lists.flat();
+}
+function toItem(t) { return { name: t.name, tmdb: t.tmdb, poster: t.poster }; }
 
 function seasonsOf(title) {
   const cached = episodeCache[title];
@@ -80,11 +101,13 @@ function seasonsOf(title) {
 }
 
 async function openTitle(item) {
-  const meta = catalogByTitle.get(item.name) || item;
-  if (CATALOG.length) {
-    if (!episodeCache[meta.name]) {
+  if (CONFIG.catalog) {
+    let meta = catalogByTitle.get(item.name);
+    if (!episodeCache[item.name]) {
       showView(msgEl("Carregando…"));
       try {
+        if (!meta) { await ensureLetter(firstLetter(item.name)); meta = catalogByTitle.get(item.name); }
+        if (!meta) throw new Error("título não está no catálogo");
         await loadScript(meta.file);
         const chunk = (window.PONYFLIX_EP || {})[meta.file] || {};
         const data = chunk[meta.key];
@@ -96,9 +119,9 @@ async function openTitle(item) {
         return;
       }
     }
-    return goSeasons(meta.name);
+    return goSeasons(item.name);
   }
-  if (seasonsOf(meta.name)) goSeasons(meta.name);
+  if (seasonsOf(item.name)) goSeasons(item.name);
 }
 
 // Dub/Leg do título (chunks novos: labels por áudio; listas antigas: PONYFLIX_AUDIOS).
@@ -185,34 +208,47 @@ function goTitles() {
   renderHome();
 }
 
-// Todos os títulos do catálogo/lista, em ordem alfabética.
-function allItems() {
-  if (CATALOG.length) {
-    return CATALOG.slice()
-      .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"))
-      .map((t) => ({ name: t.name, tmdb: t.tmdb, poster: t.poster }));
-  }
+// Títulos da lista local (MLP), em ordem alfabética.
+function dataItems() {
   return Object.keys(DATA)
     .sort((a, b) => a.localeCompare(b, "pt-BR"))
     .map((name) => ({ name, tmdb: tmdbOf(name) }));
 }
 
-// Home = favoritos do usuário (que existem no catálogo); se não tiver, a lista toda.
+// Home = favoritos; sem favoritos, os destaques (a lista de antes) ou a lista local.
+// As letras carregam o catálogo só quando clicadas.
 function renderHome() {
-  const favs = loadFavs().filter((f) => hasTitle(f.name));
-  homeItems = favs.length ? favs : allItems();
+  const favs = CONFIG.catalog ? loadFavs() : loadFavs().filter((f) => DATA[f.name]);
+  homeItems = favs.length ? favs : (CONFIG.catalog ? FEATURED.map(toItem) : dataItems());
+  if (CONFIG.catalog && !homeItems.length && !activeLetter) activeLetter = catalogLetters()[0] || null;
   drawHome();
 }
 
-// Desenha a home: alfabeto + (sua lista) OU (títulos da lista com a letra).
+// Desenha a home: alfabeto + (favoritos/lista) OU (títulos da letra escolhida).
+let drawSeq = 0;
 function drawHome() {
+  const seq = ++drawSeq;
   const wrap = el("div", "home");
   if (CONFIG.search) wrap.appendChild(buildAlphabet());
-  const items = activeLetter
-    ? allItems().filter((it) => firstLetter(it.name) === activeLetter)
-    : homeItems;
-  wrap.appendChild(buildTitleGrid(items, !activeLetter && !loadFavs().length));
+  const body = el("div", "home-body");
+  wrap.appendChild(body);
   showView(wrap);
+  if (!activeLetter) { body.appendChild(buildTitleGrid(homeItems, !loadFavs().length)); return; }
+  if (!CONFIG.catalog) {
+    body.appendChild(buildTitleGrid(dataItems().filter((it) => firstLetter(it.name) === activeLetter)));
+    return;
+  }
+  body.appendChild(msgEl("Carregando…"));
+  ensureLetter(activeLetter).then((list) => {
+    if (seq !== drawSeq) return;            // usuário já clicou em outra letra
+    body.innerHTML = "";
+    body.appendChild(buildTitleGrid(list.map(toItem)));
+  }).catch((e) => {
+    console.error("[letra]", e);
+    if (seq !== drawSeq) return;
+    body.innerHTML = "";
+    body.appendChild(msgEl("Erro ao carregar a letra. Tente de novo."));
+  });
 }
 
 // Primeira letra do título (sem acento); não-letra vira "#".
@@ -224,17 +260,22 @@ function firstLetter(name) {
 // Barra A-Z abaixo da busca; letra sem títulos na lista fica desabilitada.
 function buildAlphabet() {
   const bar = el("div", "alpha");
-  const avail = new Set(allItems().map((it) => firstLetter(it.name)));
+  const avail = new Set(CONFIG.catalog ? catalogLetters() : dataItems().map((it) => firstLetter(it.name)));
+  // Catálogo: "★ Favoritos" (se houver) ou "Início" (destaques); lista local: "Todos".
   const all = el("button", "alpha-btn alpha-all" + (activeLetter ? "" : " active"));
-  all.textContent = "Todos";
-  all.addEventListener("click", () => { activeLetter = null; drawHome(); });
+  all.textContent = !CONFIG.catalog ? "Todos" : (loadFavs().length ? "★ Favoritos" : "Início");
+  all.addEventListener("click", () => { activeLetter = null; renderHome(); });
   bar.appendChild(all);
-  for (const L of "ABCDEFGHIJKLMNOPQRSTUVWXYZ#") {
+  for (const L of ALPHABET) {
     const b = el("button", "alpha-btn");
     b.textContent = L;
     if (!avail.has(L)) { b.disabled = true; bar.appendChild(b); continue; }
     if (activeLetter === L) b.classList.add("active");
-    b.addEventListener("click", () => { activeLetter = activeLetter === L ? null : L; drawHome(); });
+    b.addEventListener("click", () => {
+      if (CONFIG.catalog && activeLetter === L) return;   // no catálogo a letra fica marcada
+      activeLetter = activeLetter === L ? null : L;
+      if (!activeLetter) renderHome(); else drawHome();
+    });
     bar.appendChild(b);
   }
   return bar;
@@ -282,12 +323,26 @@ function setupHeaderSearch() {
   const input = $("#headerSearch");
   if (!input) return;
   input.value = "";
-  input.oninput = () => {
+  let seq = 0;
+  input.oninput = async () => {
+    const my = ++seq;
     activeLetter = null;   // busca por texto zera o filtro de letra
     const q = slug(input.value.trim());
     if (!q) return renderHome();
-    const found = allItems().filter((it) => slug(it.name).includes(q));
-    showView(found.length ? buildTitleGrid(found) : msgEl("Nada encontrado na lista."));
+    let pool;
+    if (CONFIG.catalog) {
+      if (catalogLetters().some((L) => !letterLoads[L])) showView(msgEl("Carregando catálogo…"));
+      try { pool = (await ensureAllLetters()).map(toItem); }
+      catch (e) { console.error("[busca]", e); if (my === seq) showView(msgEl("Erro ao carregar o catálogo.")); return; }
+    } else {
+      pool = dataItems();
+    }
+    if (my !== seq) return;               // chegou outra tecla no meio
+    const found = pool.filter((it) => slug(it.name).includes(q));
+    const MAX = 120;                       // limita a grade para não travar
+    const grid = buildTitleGrid(found.slice(0, MAX));
+    if (found.length > MAX) grid.appendChild(msgEl(`Mostrando ${MAX} de ${found.length}. Digite mais para refinar.`));
+    showView(found.length ? grid : msgEl("Nada encontrado."));
   };
 }
 
@@ -295,7 +350,8 @@ function setupHeaderSearch() {
 function buildAudioPicker(title, onPick) {
   const labels = audioLabelsOf(title);
   if (labels.length < 2) return null;
-  const box = el("div", "audio-sel ep-audio");
+  const box = el("div", "audio-sel header-audio");
+  box.id = "headerAudio";
   const catalogAudio = !!episodeCache[title];
   const legacy = window.PONYFLIX_AUDIOS && window.PONYFLIX_AUDIOS[title];
   const firstSeason = Object.values(seasonsOf(title) || {})[0] || {};
@@ -318,9 +374,9 @@ function goSeasons(title) {
   state.title = title; state.season = null;
   setHeader(title.toUpperCase(), true);
   const seasons = seasonsOf(title) || {};
+  // Legendado/Dublado no cabeçalho, na linha do título.
+  setHeaderAudio(buildAudioPicker(title, () => goSeasons(title)));
   const wrap = el("div", "home");
-  const picker = buildAudioPicker(title, () => goSeasons(title));
-  if (picker) wrap.appendChild(picker);
   const grid = el("div", "grid");
   wrap.appendChild(grid);
   for (const season of Object.keys(seasons)) {
@@ -342,9 +398,8 @@ function goEpisodes(title, season) {
 
   const list = el("div", "ep-list");
   // Mesmo seletor das temporadas; se a temporada não existe no outro áudio, volta pra elas.
-  const picker = buildAudioPicker(title, () =>
-    (seasonsOf(title) || {})[season] ? goEpisodes(title, season) : goSeasons(title));
-  if (picker) list.appendChild(picker);
+  setHeaderAudio(buildAudioPicker(title, () =>
+    (seasonsOf(title) || {})[season] ? goEpisodes(title, season) : goSeasons(title)));
   eps.forEach(([name, url], idx) => {
     const num = idx + 1;
     const isCurrent = lastEp === num;
@@ -379,10 +434,11 @@ function audioPref(title, eps) {
   const labels = audioLabelsOf(title);
   if (episodeCache[title]) {
     let saved = null;
-    try { saved = localStorage.getItem("audio_" + title); } catch {}
+    try { saved = audioMem[title] || localStorage.getItem("audio_" + title); } catch { saved = audioMem[title] || null; }
     if (saved && labels.includes(saved)) return saved;
     return labels[0] || null;
   }
+  if (audioMem[title]) return audioMem[title];
   try { const v = localStorage.getItem("audio_" + title); if (v) return v; } catch {}
   if (!eps) {
     const legacy = window.PONYFLIX_AUDIOS && window.PONYFLIX_AUDIOS[title];
@@ -391,7 +447,12 @@ function audioPref(title, eps) {
   const m = eps[0] && eps[0][1].match(/\/video\/(\d+)\//);   // padrão = id da URL (legendado)
   return m ? m[1] : null;
 }
-function setAudioPref(title, id) { try { localStorage.setItem("audio_" + title, String(id)); } catch {} }
+// Guarda em memória também (localStorage pode falhar, ex.: file:// em alguns navegadores).
+const audioMem = {};
+function setAudioPref(title, id) {
+  audioMem[title] = String(id);
+  try { localStorage.setItem("audio_" + title, String(id)); } catch {}
+}
 
 function openExternal(title, season, eps, idx) {
   let url = eps[idx][1];
@@ -573,7 +634,13 @@ async function castLoadCurrent() {
 }
 
 // ── Header / navegação ─────────────────────────────────
+// Coloca (ou tira) o seletor Legendado/Dublado ao lado do título do cabeçalho.
+function setHeaderAudio(node) {
+  const old = $("#headerAudio"); if (old) old.remove();
+  if (node) $("#headerTitle").after(node);
+}
 function setHeader(text, showBack, showSearch) {
+  setHeaderAudio(null);
   const t = $("#headerTitle");
   t.textContent = text;
   t.classList.toggle("header-title--logo", !!showSearch);   // logo compacta à esquerda
@@ -601,12 +668,16 @@ window.__ponyBack = function () {
 async function boot() {
   try {
     if (CONFIG.catalog) {
-      await loadScript(CONFIG.catalog);
-      const cat = window.PONYFLIX_CATALOG;
-      if (!cat) throw new Error("catálogo vazio");
-      const titles = (cat.titles || []).filter((t) => !CONFIG.cat || (CONFIG.cat === "anime" ? t.anime : !t.anime));
-      CATALOG = titles;
-      catalogByTitle = new Map(titles.map((t) => [t.name, t]));
+      await loadScript(CONFIG.catalog);   // só o índice de letras (pequeno)
+      const idx = window.PONYFLIX_CAT_INDEX;
+      if (!idx) throw new Error("índice do catálogo vazio");
+      CAT_COUNTS = (CONFIG.cat ? idx[CONFIG.cat] : Object.assign({}, idx.anime, idx.live)) || {};
+      try {
+        await loadScript(CONFIG.catalog.replace(/[^/]*$/, "featured.js"));
+        const fx = window.PONYFLIX_FEATURED || {};
+        FEATURED = (CONFIG.cat ? fx[CONFIG.cat] : [].concat(fx.anime || [], fx.live || [])) || [];
+        for (const t of FEATURED) catalogByTitle.set(t.name, t);
+      } catch (e) { console.warn("[destaques]", e); }
     } else if (window.PONYFLIX_DATA) {
       // Preferência: dados embutidos (episodios.js) — funciona ate via file://
       DATA = window.PONYFLIX_DATA;

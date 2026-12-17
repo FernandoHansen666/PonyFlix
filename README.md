@@ -48,7 +48,9 @@ PonyFlix/
 ├── episodios.js      # dados embutidos do MLP (window.PONYFLIX_DATA)
 ├── episodios.json    # mesma base, para servidores/scraper
 ├── data/
-│   ├── catalogo.js # índice de animes/séries (título, pôster, áudios)
+│   ├── cat/index.js   # quantos títulos cada letra tem (carrega na abertura)
+│   ├── cat/featured.js # títulos da tela inicial
+│   ├── cat/<LETRA>.js # títulos da letra (carrega só ao clicar na letra)
 │   └── ep/NN.js    # temporadas e links dos episódios agrupados por título
 └── assets/
     ├── covers/*.png  # capa por título (nome = slug do título)
@@ -73,7 +75,7 @@ Por ser uma página web, dá pra empacotar num APK Android — é basicamente o 
 
 O MLP (`episodios.json`) é editado à mão, no formato `{ "Título": { "Temporada": { "Episódio": "embed_url" } } }`.
 
-Animes e séries usam `data/catalogo.js` + `data/ep/*.js`: um índice estático de links
+Animes e séries usam `data/cat/<LETRA>.js` + `data/ep/*.js`: um índice estático de links
 para o player do meusdoramas (`/#/video/<tmdb>/<temporada>/<episódio>/`; dublado = tmdb + `1`).
 O app não faz nenhuma requisição à API deles; o vídeo só é aberto no site deles.
 
