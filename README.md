@@ -104,6 +104,23 @@ APK e publica a Release `v<versão>` (assinada com a chave do secret
 
 ---
 
+## 🪟 App Windows
+
+`windows/` gera **`apk/PonyFlix-Windows.exe`**: um .exe só (~1 MB, sem instalar), uma janela
+com o site no WebView2 do Edge. Tem o **📡 Connect** igual ao do Android (controla ou é
+controlado pelos apps da mesma rede), a barra Voltar · Anterior · Play/Pausa · Próximo nos
+episódios externos e F11 para tela cheia. Na primeira vez, o Windows pede para liberar o
+firewall: permita em **redes privadas**. Dados ficam em `%LOCALAPPDATA%\PonyFlix`.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File windows\build.ps1
+```
+
+Usa o compilador C# que já vem no Windows; as DLLs do WebView2 são baixadas do NuGet para
+`%LOCALAPPDATA%\PonyFlix-build` (fora do projeto) e vão embutidas no .exe.
+
+---
+
 ## 🔄 Atualizar episódios
 
 O MLP (`episodios.js`) é editado à mão, no formato `{ "Título": { "Temporada": { "Episódio": "embed_url" } } }`.

@@ -491,7 +491,7 @@ function openPlayer(title, season, eps, idx, local) {
   if (!local && connectTarget()) return connectOpen(title, season, eps, idx);
   if (!isEmbed(eps[idx][1])) return openExternal(title, season, eps, idx);
   const labels = audioLabelsOf(title);
-  playerCtx = { title, season, eps, idx, labels, audioLabel: audioPref(title) };
+  playerCtx = { title, season, eps, idx, labels, audioLabel: audioPref(title), viaConnect: !!local };
   buildAudioSelector();
   loadEp(idx);
   $("#player").classList.remove("hidden");
@@ -543,11 +543,12 @@ async function togglePlay() {
   const playing = await ptCall("isPlaying");
   ptCall(playing ? "pause" : "play");
 }
-// No controle remoto o embed do pony.tube liga a API (e o autoplay, de reserva).
+// Nos apps o embed do pony.tube liga a API (play/pausa por comando). Começa
+// sozinho no controle remoto ou quando o episódio veio pelo Connect.
 function embedUrl(url) {
-  if (!remoteApp() || !/\/videos\/embed\//.test(url)) return url;
-  pt.autoplay = true;
-  return url + (url.includes("?") ? "&" : "?") + "api=1&autoplay=1";
+  if (!(remoteApp() || connectAvailable()) || !/\/videos\/embed\//.test(url)) return url;
+  pt.autoplay = remoteApp() || !!(playerCtx && playerCtx.viaConnect);
+  return url + (url.includes("?") ? "&" : "?") + "api=1" + (pt.autoplay ? "&autoplay=1" : "");
 }
 function epUrl(idx) { return playerCtx.eps[idx][1]; }
 
