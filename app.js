@@ -280,11 +280,38 @@ function setupHeaderSearch() {
   };
 }
 
+// Botões Legendado/Dublado (só quando o título tem os dois). onPick roda após trocar.
+function buildAudioPicker(title, onPick) {
+  const labels = audioLabelsOf(title);
+  if (labels.length < 2) return null;
+  const box = el("div", "audio-sel ep-audio");
+  const catalogAudio = !!episodeCache[title];
+  const legacy = window.PONYFLIX_AUDIOS && window.PONYFLIX_AUDIOS[title];
+  const firstSeason = Object.values(seasonsOf(title) || {})[0] || {};
+  const cur = catalogAudio ? audioPref(title) : audioPref(title, Object.entries(firstSeason));
+  for (const label of labels) {
+    const val = catalogAudio ? label : (legacy ? legacy[label] : label);
+    const b = el("button", "audio-btn" + (String(val) === String(cur) ? " active" : ""));
+    b.textContent = label;
+    b.addEventListener("click", () => {
+      if (String(val) === String(cur)) return;
+      setAudioPref(title, val);
+      onPick();
+    });
+    box.appendChild(b);
+  }
+  return box;
+}
+
 function goSeasons(title) {
   state.title = title; state.season = null;
   setHeader(title.toUpperCase(), true);
-  const seasons = seasonsOf(title);
+  const seasons = seasonsOf(title) || {};
+  const wrap = el("div", "home");
+  const picker = buildAudioPicker(title, () => goSeasons(title));
+  if (picker) wrap.appendChild(picker);
   const grid = el("div", "grid");
+  wrap.appendChild(grid);
   for (const season of Object.keys(seasons)) {
     const ep = progress[title]?.[season]?.episodio;
     // MLP usa a arte tN.png; animes reaproveitam o pôster da série em cada temporada.
@@ -293,7 +320,7 @@ function goSeasons(title) {
     const card = makeCard(cover, season, ep ? "▸ ep." + ep : null, () => goEpisodes(title, season));
     grid.appendChild(card);
   }
-  showView(grid);
+  showView(wrap);
 }
 
 function goEpisodes(title, season) {
@@ -303,22 +330,10 @@ function goEpisodes(title, season) {
   const lastEp = progress[title]?.[season]?.episodio;
 
   const list = el("div", "ep-list");
-  // Legendado/Dublado escolhido aqui (vale também para os links embutidos).
-  const labels = audioLabelsOf(title);
-  if (eps.length && labels.length > 1) {
-    const box = el("div", "audio-sel ep-audio");
-    const catalogAudio = !!episodeCache[title];
-    const legacy = window.PONYFLIX_AUDIOS && window.PONYFLIX_AUDIOS[title];
-    const cur = catalogAudio ? audioPref(title) : audioPref(title, eps);
-    for (const label of labels) {
-      const val = catalogAudio ? label : (legacy ? legacy[label] : label);
-      const b = el("button", "audio-btn" + (String(val) === String(cur) ? " active" : ""));
-      b.textContent = label;
-      b.addEventListener("click", () => { setAudioPref(title, val); goEpisodes(title, season); });
-      box.appendChild(b);
-    }
-    list.appendChild(box);
-  }
+  // Mesmo seletor das temporadas; se a temporada não existe no outro áudio, volta pra elas.
+  const picker = buildAudioPicker(title, () =>
+    (seasonsOf(title) || {})[season] ? goEpisodes(title, season) : goSeasons(title));
+  if (picker) list.appendChild(picker);
   eps.forEach(([name, url], idx) => {
     const num = idx + 1;
     const isCurrent = lastEp === num;
