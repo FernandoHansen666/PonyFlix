@@ -496,11 +496,23 @@ function openExternal(title, season, eps, idx) {
   // No app Android (WebView) a navegação fica dentro do app; no PC abre nova aba.
   markWatched(title, season, idx + 1);
   if (/\bwv\b/.test(navigator.userAgent)) {
-    location.href = url;               // app Android (WebView): abre lá; VOLTAR retorna
+    openNoReferrer(url, "_self");      // app Android (WebView): abre lá; VOLTAR retorna
   } else {
-    window.open(url, "_blank", "noopener");
+    openNoReferrer(url, "_blank");
     goEpisodes(title, season);         // reflete o progresso
   }
+}
+
+// Abre sem enviar Referer, como se o link tivesse sido colado direto na barra.
+function openNoReferrer(url, target) {
+  const a = document.createElement("a");
+  a.href = url;
+  a.target = target;
+  a.rel = "noreferrer noopener";
+  a.referrerPolicy = "no-referrer";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
 }
 
 // ── Player ─────────────────────────────────────────────
