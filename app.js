@@ -2,7 +2,8 @@
  * PonyFlix Web — versão leve estática
  * By: ScaryHollow
  *
- * Dados: MLP em episodios.js; animes/séries em data/catalogo.json + data/ep/*.json
+ * Dados: MLP em episodios.js; animes/séries em data/catalogo.js + data/ep/*.js
+ *   (carregados por <script>, então funciona abrindo o index.html direto / file://)
  *   { "Titulo": { "Temporada N": { "Ep": "url" } } }  — links embed tocam no player, o resto abre no site
  * Capas: assets/covers/<slug>.png (título)  e  assets/tN.png (temporada)
  * Progresso: localStorage
@@ -59,6 +60,17 @@ function seasonCover(season) {
 // ── Catálogo ───────────────────────────────────────────
 // MLP (episodios.js) usa DATA local; animes/séries usam CATALOG + chunks em data/ep/.
 // Nada é buscado no servidor dos vídeos: busca, letras e capas são locais.
+// Carrega um .js de dados uma vez (script tag funciona em http:// e file://).
+const scriptLoads = {};
+function loadScript(src) {
+  return scriptLoads[src] || (scriptLoads[src] = new Promise((ok, fail) => {
+    const sc = document.createElement("script");
+    sc.src = src;
+    sc.onload = ok;
+    sc.onerror = () => { delete scriptLoads[src]; fail(new Error("falha ao carregar " + src)); };
+    document.head.appendChild(sc);
+  }));
+}
 function hasTitle(title) { return catalogByTitle.has(title) || !!DATA[title]; }
 
 function seasonsOf(title) {
@@ -73,9 +85,8 @@ async function openTitle(item) {
     if (!episodeCache[meta.name]) {
       showView(msgEl("Carregando…"));
       try {
-        const res = await fetch(meta.file);
-        if (!res.ok) throw new Error("HTTP " + res.status);
-        const chunk = await res.json();
+        await loadScript(meta.file);
+        const chunk = (window.PONYFLIX_EP || {})[meta.file] || {};
         const data = chunk[meta.key];
         if (!data) throw new Error("título sem episódios");
         episodeCache[meta.name] = data;
@@ -590,9 +601,9 @@ window.__ponyBack = function () {
 async function boot() {
   try {
     if (CONFIG.catalog) {
-      const res = await fetch(CONFIG.catalog);
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      const cat = await res.json();
+      await loadScript(CONFIG.catalog);
+      const cat = window.PONYFLIX_CATALOG;
+      if (!cat) throw new Error("catálogo vazio");
       const titles = (cat.titles || []).filter((t) => !CONFIG.cat || (CONFIG.cat === "anime" ? t.anime : !t.anime));
       CATALOG = titles;
       catalogByTitle = new Map(titles.map((t) => [t.name, t]));
