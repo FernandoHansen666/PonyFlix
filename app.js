@@ -496,6 +496,9 @@ function openExternal(title, season, eps, idx) {
   // No app Android (WebView) a navegação fica dentro do app; no PC abre nova aba.
   markWatched(title, season, idx + 1);
   if (/\bwv\b/.test(navigator.userAgent)) {
+    // Ao voltar, a página recarrega: guarda onde estava pra reabrir os episódios.
+    try { sessionStorage.setItem(RETURN_KEY, JSON.stringify({ title, season, idx })); } catch {}
+    try { window.PonyApp && window.PonyApp.setHasNext(idx + 1 < eps.length); } catch {}
     openNoReferrer(url, "_self");      // app Android (WebView): abre lá; VOLTAR retorna
   } else {
     openNoReferrer(url, "_blank");
@@ -737,13 +740,42 @@ async function boot() {
     return;
   }
   goTitles();
+  const returning = await restoreReturn();
   setTimeout(() => {
     const sp = $("#splash");
     sp.style.opacity = "0";
     setTimeout(() => sp.classList.add("hidden"), 500);
     $("#app").classList.remove("hidden");
-  }, 900);
+  }, returning ? 0 : 900);
 }
+
+// Volta do episódio externo (app Android): reabre a lista de episódios da temporada.
+const RETURN_KEY = "pony_return";
+let lastReturn = null;            // episódio externo de onde voltou { title, season, idx }
+async function restoreReturn() {
+  let ret = null;
+  try { ret = JSON.parse(sessionStorage.getItem(RETURN_KEY)); sessionStorage.removeItem(RETURN_KEY); } catch {}
+  if (!ret || !ret.title) return false;
+  lastReturn = ret;
+  await openTitle({ name: ret.title });
+  if (state.title === ret.title && (seasonsOf(ret.title) || {})[ret.season]) goEpisodes(ret.title, ret.season);
+  return true;
+}
+// Se a WebView restaurar a página do cache (sem recarregar), só atualiza a lista.
+let bootReady = null;
+window.addEventListener("pageshow", (e) => { if (e.persisted) bootReady = restoreReturn(); });
+
+// Botão "Próximo" do app Android: o app volta pra cá e pede o episódio seguinte.
+window.__ponyNext = function () {
+  Promise.resolve(bootReady).then(() => {
+    const r = lastReturn;
+    lastReturn = null;
+    if (!r || state.title !== r.title || state.season !== r.season) return;
+    const eps = Object.entries(seasonsOf(r.title)?.[r.season] || {});
+    if (r.idx + 1 < eps.length) openPlayer(r.title, r.season, eps, r.idx + 1);
+  });
+  return true;
+};
 
 // animação dos "..." do loading
 let dotsTick = 0;
@@ -830,4 +862,4 @@ if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
 }
 
-boot();
+bootReady = boot();
