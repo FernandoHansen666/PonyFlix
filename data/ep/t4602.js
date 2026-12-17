@@ -1,0 +1,1 @@
+(window.PONYFLIX_EP = window.PONYFLIX_EP || {})["data/ep/t4602.js"] = {"4602":{"Legendado":{"Temporada 1":{"Episódio 1":"https://serv01.meusdoramas.club/#/video/300727/1/1/","Episódio 2":"https://serv01.meusdoramas.club/#/video/300727/1/2/","Episódio 3":"https://serv01.meusdoramas.club/#/video/300727/1/3/","Episódio 4":"https://serv01.meusdoramas.club/#/video/300727/1/4/"}}}};

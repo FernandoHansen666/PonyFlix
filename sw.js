@@ -2,7 +2,7 @@
  * Só intercepta requisições do próprio site; vídeo/API (cross-origin)
  * passam direto pela rede. Catálogo/episódios em data/ usam rede primeiro.
  */
-const CACHE = "ponyflix-v8";
+const CACHE = "ponyflix-v9";
 const SHELL = [
   "./", "./index.html", "./style.css", "./app.js", "./episodios.js",
   "./animes.html", "./series.html", "./data/cat/index.js", "./data/cat/featured.js",

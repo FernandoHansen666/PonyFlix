@@ -51,7 +51,7 @@ PonyFlix/
 │   ├── cat/index.js   # quantos títulos cada letra tem (carrega na abertura)
 │   ├── cat/featured.js # títulos da tela inicial
 │   ├── cat/<LETRA>.js # títulos da letra (carrega só ao clicar na letra)
-│   └── ep/NN.js    # temporadas e links dos episódios agrupados por título
+│   └── ep/t<id>.js  # temporadas e links de um título (carrega só ao abrir o título)
 └── assets/
     ├── covers/*.png  # capa por título (nome = slug do título)
     └── tN.png        # capa da temporada N

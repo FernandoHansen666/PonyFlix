@@ -164,6 +164,17 @@ function posterOf(title) {
 }
 
 // ── Componente card ────────────────────────────────────
+// Pôster do TMDB no tamanho do card: w185 (~17 KB) ou w342 em telas maiores,
+// em vez do w500 (~90 KB). Outras imagens ficam como estão.
+const TMDB_IMG = /^(https?:\/\/image\.tmdb\.org\/t\/p\/)w\d+(\/.*)$/;
+function setPosterSrc(img, src) {
+  const m = String(src).match(TMDB_IMG);
+  if (!m) { img.src = src; return; }
+  img.sizes = "(min-width: 1280px) 20vw, (min-width: 960px) 25vw, (min-width: 640px) 33vw, 50vw";
+  img.srcset = `${m[1]}w185${m[2]} 185w, ${m[1]}w342${m[2]} 342w`;
+  img.src = `${m[1]}w185${m[2]}`;
+}
+
 function makeCard(coverSrc, label, badge, onClick) {
   const card = el("div", "card");
   card.tabIndex = 0; card.setAttribute("role", "button");
@@ -172,8 +183,9 @@ function makeCard(coverSrc, label, badge, onClick) {
   if (coverSrc) {
     const img = el("img");
     img.loading = "lazy";
+    img.decoding = "async";
     img.alt = label;
-    img.src = coverSrc;
+    setPosterSrc(img, coverSrc);
     img.onerror = () => { img.remove(); addFallback(card, label); };
     card.appendChild(img);
   } else {
@@ -282,10 +294,13 @@ function buildAlphabet() {
 }
 
 // Monta a grade de cards a partir de uma lista { name, tmdb, poster }.
+// Monta aos poucos: GRID_BATCH cards agora, o resto conforme rola a tela.
+const GRID_BATCH = 36;
 function buildTitleGrid(items, isDefaults) {
   const grid = el("div", "grid");
   if (!items.length) { grid.appendChild(msgEl("Nada por aqui.")); return grid; }
-  for (const it of items) {
+  let next = 0;
+  const addCard = (it) => {
     const prog = progress[it.name];
     const last = prog && Object.keys(prog).length ? Object.keys(prog).slice(-1)[0] : null;
     const cover = it.poster || (CONFIG.autoCovers ? posterOf(it.name) : titleCover(it.name));
@@ -293,6 +308,23 @@ function buildTitleGrid(items, isDefaults) {
     card.dataset.q = slug(it.name);
     if (CONFIG.favKey) addStar(card, it, isDefaults);
     grid.appendChild(card);
+  };
+  const more = () => {
+    const end = Math.min(items.length, next + GRID_BATCH);
+    for (; next < end; next++) addCard(items[next]);
+  };
+  more();
+  if (next < items.length) {
+    if (!("IntersectionObserver" in window)) { while (next < items.length) more(); return grid; }
+    const sentinel = el("div", "grid-sentinel");
+    const io = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      more();
+      if (next >= items.length) { io.disconnect(); sentinel.remove(); }
+      else grid.appendChild(sentinel);              // mantém o sentinela no fim
+    }, { rootMargin: "800px 0px" });
+    grid.appendChild(sentinel);
+    io.observe(sentinel);
   }
   return grid;
 }
