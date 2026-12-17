@@ -20,6 +20,9 @@ jobs:
     runs-on: ubuntu-latest
     env:
       KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+      # Impressão digital (SHA-256) da chave dos APKs instalados. Release só sai
+      # se o APK tiver esta assinatura; senão os apps não conseguem atualizar.
+      APP_CERT_SHA256: "27:74:B8:5E:9B:3C:8B:02:44:57:51:04:F4:D2:51:23:28:0E:BA:28:53:16:2B:0A:F9:88:36:8D:88:79:D9:39"
     steps:
       - uses: actions/checkout@v5
 
@@ -33,8 +36,8 @@ jobs:
       - name: Chave de assinatura do app
         if: env.KEYSTORE_B64 != ''
         run: |
-          mkdir -p ~/.android
-          echo "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/ponyflix.keystore"
+          echo "PONYFLIX_KEYSTORE=$RUNNER_TEMP/ponyflix.keystore" >> "$GITHUB_ENV"
 
       # O Android SDK já vem instalado no runner (ANDROID_HOME); o Gradle
       # baixa sozinho a plataforma/build-tools que faltarem.
@@ -54,6 +57,16 @@ jobs:
           name: ponyflix-apk
           path: apk/*.apk
           if-no-files-found: error
+
+      - name: Conferir assinatura
+        if: env.KEYSTORE_B64 != ''
+        run: |
+          GOT=$(keytool -printcert -jarfile apk/*.apk | grep -m1 'SHA256:' | awk '{print $2}')
+          echo "Assinatura do APK: $GOT"
+          if [ "$GOT" != "$APP_CERT_SHA256" ]; then
+            echo "::error::APK assinado com outra chave ($GOT). Confira o secret DEBUG_KEYSTORE_BASE64."
+            exit 1
+          fi
 
       - name: Publicar Release
         if: env.KEYSTORE_B64 != '' && github.ref == 'refs/heads/main'
